@@ -874,7 +874,7 @@ impl<V> Bundle<EffectsOnly, V> {
 ///     )
 /// }
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Authorized {
     proof: Proof,
     binding_signature: redpallas::Signature<Binding>,
