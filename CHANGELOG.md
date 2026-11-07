@@ -36,6 +36,9 @@ and this project adheres to Rust's notion of
   wrappers over the per-action APIs. When signing action by action with
   `pczt::Action::sign` or `pczt::Action::apply_signature`, pass the digest indexed to
   that action.
+- RedPallas signature batch items and proof instances reuse validated
+  verification-key points instead of decoding their canonical encodings again.
+- Binding validating keys retain their computed points, including the identity.
 
 ## [0.16.0] - 2026-09-29
 
