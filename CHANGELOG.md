@@ -24,6 +24,12 @@ and this project adheres to Rust's notion of
 - `orchard::bundle::BatchValidator::add_bundle_with_sighashes`, which queues every
   action under its own sighash and the binding signature under a separate one.
 - `orchard::bundle::BatchError::SighashCountMismatch`
+- `orchard::Action::from_encoded_parts` validates Orchard action value commitments and
+  ephemeral keys together with the original first-invalid-action order.
+- `orchard::EncodedAction` and `orchard::EncodedAction::from_parts` collect compressed
+  commitments and the other action fields before batch validation.
+- `orchard::EncodedActionError` reports the first invalid action in a batch.
+- `orchard::value::EncodedValueCommitment` reads compressed commitments for batch validation.
 
 ### Changed
 - `bundle::Authorization` requires an `Anchor` associated type. Complete states
@@ -36,6 +42,8 @@ and this project adheres to Rust's notion of
   wrappers over the per-action APIs. When signing action by action with
   `pczt::Action::sign` or `pczt::Action::apply_signature`, pass the digest indexed to
   that action.
+- MSRV-compatible bump: the minimum `pasta_curves` version is now 0.6.2, providing
+  `CurveAffine::batch_decode_vartime`.
 
 ## [0.16.0] - 2026-09-29
 
