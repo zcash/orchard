@@ -36,6 +36,13 @@ and this project adheres to Rust's notion of
   wrappers over the per-action APIs. When signing action by action with
   `pczt::Action::sign` or `pczt::Action::apply_signature`, pass the digest indexed to
   that action.
+- `Bundle::binding_validating_key` derives the value balance commitment from the
+  public value balance in variable time.
+- `BatchValidator::add_bundle` only queues verification inputs; `validate` derives
+  binding validating keys and signature inputs in parallel and normalizes public
+  points together. Unsupported circuit restrictions still fail in `add_bundle`.
+- The minimum supported `pasta_curves` version is 0.6.4.
+- The `multicore` feature now enables `rayon` for parallel batch preparation.
 
 ## [0.16.0] - 2026-09-29
 
