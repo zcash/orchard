@@ -36,6 +36,9 @@ and this project adheres to Rust's notion of
   wrappers over the per-action APIs. When signing action by action with
   `pczt::Action::sign` or `pczt::Action::apply_signature`, pass the digest indexed to
   that action.
+- `Bundle::binding_validating_key` (and therefore `BatchValidator::add_bundle`) derives the
+  value balance commitment from the public value balance in variable time, instead of
+  hashing to the curve and performing two constant-time scalar multiplications.
 
 ## [0.16.0] - 2026-09-29
 
