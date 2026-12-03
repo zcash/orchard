@@ -1,10 +1,17 @@
 use super::{
     commitment_table::{DIGIT_MASK, HALF_RADIX, TABLE, WINDOWS, WINDOW_BITS},
-    testing::arb_trapdoor,
+    testing::{arb_trapdoor, arb_value_sum},
     ValueCommitTrapdoor, ValueCommitment, ValueSum,
 };
+use crate::constants::fixed_bases::{
+    value_commit_v, VALUE_COMMITMENT_PERSONALIZATION, VALUE_COMMITMENT_R_BYTES,
+    VALUE_COMMITMENT_V_BYTES,
+};
 use group::{Curve, Group};
-use pasta_curves::{arithmetic::CurveAffine, pallas};
+use pasta_curves::{
+    arithmetic::{CurveAffine, CurveExt},
+    pallas,
+};
 use proptest::prelude::*;
 
 /// The table footprint documented in `commitment_table` and the changelog (22 KiB).
@@ -15,11 +22,6 @@ const SAMPLE_FEE: u64 = 10_000;
 
 // Preserve the original hash-to-curve arithmetic as a differential oracle.
 fn original_derive(value: ValueSum, rcv: ValueCommitTrapdoor) -> ValueCommitment {
-    use crate::constants::fixed_bases::{
-        VALUE_COMMITMENT_PERSONALIZATION, VALUE_COMMITMENT_R_BYTES, VALUE_COMMITMENT_V_BYTES,
-    };
-    use pasta_curves::{arithmetic::CurveExt, pallas};
-
     let hasher = pallas::Point::hash_to_curve(VALUE_COMMITMENT_PERSONALIZATION);
     let v = hasher(&VALUE_COMMITMENT_V_BYTES);
     let r = hasher(&VALUE_COMMITMENT_R_BYTES);
@@ -36,7 +38,7 @@ fn original_derive(value: ValueSum, rcv: ValueCommitTrapdoor) -> ValueCommitment
 // Preserve the previous public-value implementation as an independent oracle.
 fn double_and_add(value: ValueSum) -> ValueCommitment {
     let magnitude = u64::try_from(value.0.abs()).expect("value must be in valid range");
-    let generator = crate::constants::fixed_bases::value_commit_v::generator();
+    let generator = value_commit_v::generator();
     let commitment = (0..u64::BITS - magnitude.leading_zeros()).rev().fold(
         pallas::Point::identity(),
         |acc, bit| {
@@ -57,7 +59,7 @@ fn double_and_add(value: ValueSum) -> ValueCommitment {
 
 #[test]
 fn public_balance_table_matches_curve_arithmetic() {
-    let mut base = pallas::Point::from(crate::constants::fixed_bases::value_commit_v::generator());
+    let mut base = pallas::Point::from(value_commit_v::generator());
     assert_eq!(core::mem::size_of_val(&TABLE), EXPECTED_TABLE_BYTES);
     for window in &TABLE {
         let mut expected = pallas::Point::identity();
@@ -109,8 +111,6 @@ fn public_balance_matches_double_and_add_edges() {
 
 #[test]
 fn public_balance_matches_original_arithmetic() {
-    use pasta_curves::pallas;
-
     for value in [
         -(i128::from(u64::MAX)),
         i128::from(i64::MIN),
@@ -142,7 +142,7 @@ fn public_balance_matches_original_arithmetic() {
 proptest! {
     #[test]
     fn public_balance_matches_original_for_arbitrary_values(
-        value in super::testing::arb_value_sum(),
+        value in arb_value_sum(),
         rcv in arb_trapdoor(),
     ) {
         let public = ValueCommitment::derive_public(value).to_bytes();
