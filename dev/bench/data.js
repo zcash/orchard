@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796316563661,
+  "lastUpdate": 1796317506777,
   "repoUrl": "https://github.com/zcash/orchard",
   "entries": {
     "Orchard Benchmarks": [
@@ -311,6 +311,348 @@ window.BENCHMARK_DATA = {
             "name": "merkle_crh_batch/batch/512",
             "value": 56229760,
             "range": "± 578180",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "john@coldnoise.net",
+            "name": "John",
+            "username": "nullcopy"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "11eebfbd731990ff29a24d113b243694f816c5b8",
+          "message": "Merge pull request #576 from upbqdn/upstream/public-value-table\n\nUse an embedded fixed-base table for the public value-balance term",
+          "timestamp": "2026-12-03T10:48:14-06:00",
+          "tree_id": "4a2a6537463a0dda2ec5633c1cf5b6d8e05a9136",
+          "url": "https://github.com/zcash/orchard/commit/11eebfbd731990ff29a24d113b243694f816c5b8"
+        },
+        "date": 1796317504868,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "proving/bundle/1",
+            "value": 2100288189,
+            "range": "± 41549853",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "proving/bundle/2",
+            "value": 2126622387,
+            "range": "± 27655786",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "proving/bundle/3",
+            "value": 3044083868,
+            "range": "± 55898725",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "proving/bundle/4",
+            "value": 3920809411,
+            "range": "± 35258839",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "verifying/bundle/1",
+            "value": 16346539,
+            "range": "± 418779",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "verifying/bundle/2",
+            "value": 16248358,
+            "range": "± 405902",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "verifying/bundle/3",
+            "value": 18950889,
+            "range": "± 474324",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "verifying/bundle/4",
+            "value": 21251817,
+            "range": "± 514453",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "note-decryption/valid",
+            "value": 984255,
+            "range": "± 10720",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "note-decryption/invalid",
+            "value": 89467,
+            "range": "± 425",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "note-decryption/compact-valid",
+            "value": 978766,
+            "range": "± 6719",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "compact-note-decryption/invalid",
+            "value": 943050187,
+            "range": "± 4211737",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/valid/10",
+            "value": 9876227,
+            "range": "± 22000",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/invalid/10",
+            "value": 963044,
+            "range": "± 11999",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/compact-valid/10",
+            "value": 9847207,
+            "range": "± 42716",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/compact-invalid/10",
+            "value": 932552,
+            "range": "± 1803",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/valid/50",
+            "value": 49345864,
+            "range": "± 544331",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/invalid/50",
+            "value": 4749033,
+            "range": "± 37832",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/compact-valid/50",
+            "value": 49198762,
+            "range": "± 482637",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/compact-invalid/50",
+            "value": 4598966,
+            "range": "± 9022",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/valid/100",
+            "value": 98658532,
+            "range": "± 104688",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/invalid/100",
+            "value": 9483351,
+            "range": "± 55869",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/compact-valid/100",
+            "value": 98344967,
+            "range": "± 451004",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "batch-note-decryption/compact-invalid/100",
+            "value": 9179193,
+            "range": "± 20109",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "orchard-k11/prove-one-action",
+            "value": 2786139720,
+            "range": "± 2627562",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "derive_fvk",
+            "value": 324987,
+            "range": "± 3009",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "default_address",
+            "value": 345309,
+            "range": "± 2842",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh",
+            "value": 97724,
+            "range": "± 687",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/scalar/1",
+            "value": 97767,
+            "range": "± 2175",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/batch/1",
+            "value": 98322,
+            "range": "± 1051",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/scalar/2",
+            "value": 196092,
+            "range": "± 2379",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/batch/2",
+            "value": 189178,
+            "range": "± 1787",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/scalar/4",
+            "value": 391055,
+            "range": "± 3497",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/batch/4",
+            "value": 371373,
+            "range": "± 1829",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/scalar/8",
+            "value": 783088,
+            "range": "± 5185",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/batch/8",
+            "value": 735645,
+            "range": "± 3125",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/scalar/16",
+            "value": 1567583,
+            "range": "± 47005",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/batch/16",
+            "value": 1464392,
+            "range": "± 12477",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/scalar/32",
+            "value": 3133479,
+            "range": "± 8896",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/batch/32",
+            "value": 2921571,
+            "range": "± 12626",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/scalar/64",
+            "value": 6269764,
+            "range": "± 41793",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/batch/64",
+            "value": 5836248,
+            "range": "± 76074",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/scalar/128",
+            "value": 12534047,
+            "range": "± 84334",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/batch/128",
+            "value": 11677863,
+            "range": "± 81475",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/scalar/256",
+            "value": 25083097,
+            "range": "± 135384",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/batch/256",
+            "value": 23333295,
+            "range": "± 141758",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/scalar/512",
+            "value": 50214841,
+            "range": "± 254906",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "merkle_crh_batch/batch/512",
+            "value": 46686602,
+            "range": "± 502356",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "public_value_commitment/zero",
+            "value": 7,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "public_value_commitment/fee",
+            "value": 614,
+            "range": "± 21",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "public_value_commitment/negative_fee",
+            "value": 619,
+            "range": "± 4",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "public_value_commitment/i64_min",
+            "value": 40,
+            "range": "± 1",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "public_value_commitment/u64_max",
+            "value": 331,
+            "range": "± 2",
             "unit": "ns/iter"
           }
         ]
