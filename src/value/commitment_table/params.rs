@@ -30,3 +30,11 @@ pub(crate) const HALF_RADIX: usize = 1 << (WINDOW_BITS - 1);
 /// cover `u64::BITS + 1` bits. After ten windows at most four bits plus a carry
 /// remain, a digit of at most 16, which never carries out of the last window.
 pub(crate) const WINDOWS: usize = (u64::BITS + 1).div_ceil(WINDOW_BITS) as usize;
+
+/// Largest digit the last window can see: the top bits of `u64::MAX`, plus one
+/// carry from the window below.
+const LAST_WINDOW_MAX_DIGIT: u64 = (u64::MAX >> ((WINDOWS as u32 - 1) * WINDOW_BITS)) + 1;
+
+// Proves, for every `u64`, that the last window never carries: its digit is at
+// most `HALF_RADIX`, so the recoding ends with nothing left over.
+const _: () = assert!(LAST_WINDOW_MAX_DIGIT <= HALF_RADIX as u64);
