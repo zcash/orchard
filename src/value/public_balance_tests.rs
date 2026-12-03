@@ -1,7 +1,17 @@
-use super::{testing::arb_trapdoor, ValueCommitTrapdoor, ValueCommitment, ValueSum};
+use super::{
+    commitment_table::{DIGIT_MASK, HALF_RADIX, TABLE, WINDOWS, WINDOW_BITS},
+    testing::arb_trapdoor,
+    ValueCommitTrapdoor, ValueCommitment, ValueSum,
+};
 use group::{Curve, Group};
 use pasta_curves::{arithmetic::CurveAffine, pallas};
 use proptest::prelude::*;
+
+/// The table footprint documented in `commitment_table` and the changelog (22 KiB).
+const EXPECTED_TABLE_BYTES: usize = 22_528;
+
+/// A typical fee in zatoshis, as a representative small public value balance.
+const SAMPLE_FEE: u64 = 10_000;
 
 // Preserve the original hash-to-curve arithmetic as a differential oracle.
 fn original_derive(value: ValueSum, rcv: ValueCommitTrapdoor) -> ValueCommitment {
@@ -48,18 +58,15 @@ fn double_and_add(value: ValueSum) -> ValueCommitment {
 #[test]
 fn public_balance_table_matches_curve_arithmetic() {
     let mut base = pallas::Point::from(crate::constants::fixed_bases::value_commit_v::generator());
-    assert_eq!(
-        core::mem::size_of_val(&super::commitment_table::TABLE),
-        22_528
-    );
-    for window in &super::commitment_table::TABLE {
+    assert_eq!(core::mem::size_of_val(&TABLE), EXPECTED_TABLE_BYTES);
+    for window in &TABLE {
         let mut expected = pallas::Point::identity();
         for point in window {
             expected += base;
             assert!(bool::from(point.is_on_curve()));
             assert_eq!(*point, expected.to_affine());
         }
-        for _ in 0..6 {
+        for _ in 0..WINDOW_BITS {
             base = base.double();
         }
     }
@@ -78,19 +85,20 @@ fn public_balance_matches_double_and_add_edges() {
         }
     };
     check(0);
-    check(10_000);
+    check(SAMPLE_FEE);
     check(u64::MAX);
     // Exercise carries at every bit, including the highest signed-window carry.
-    for bit in 0..64 {
+    for bit in 0..u64::BITS {
         let power = 1u64 << bit;
         check(power - 1);
         check(power);
         check(power + 1);
     }
-    // Exercise the sign boundary in every radix-64 digit, with and without carry.
-    for window in 0..11 {
-        for digit in [31u64, 32, 33, 63] {
-            let magnitude = u128::from(digit) << (6 * window);
+    // Exercise the sign boundary in every signed digit, with and without carry.
+    let half_radix = HALF_RADIX as u64;
+    for window in 0..WINDOWS as u32 {
+        for digit in [half_radix - 1, half_radix, half_radix + 1, DIGIT_MASK] {
+            let magnitude = u128::from(digit) << (WINDOW_BITS * window);
             if let Ok(magnitude) = u64::try_from(magnitude) {
                 check(magnitude);
                 check(magnitude + 1);

@@ -6,6 +6,9 @@ use orchard::value::{NoteValue, ValueCommitment, ValueSum};
 
 /// Selects a nontrivial Merkle layer for the benchmarked compression.
 const BENCHMARK_LEVEL: u8 = 7;
+
+/// A typical fee in zatoshis, as a representative small public value balance.
+const SAMPLE_FEE: u64 = 10_000;
 /// Selects a protocol-defined empty root for the left input.
 const LEFT_ROOT_LEVEL: u8 = 4;
 /// Selects a distinct protocol-defined empty root for the right input.
@@ -106,12 +109,15 @@ fn public_value_commitment(c: &mut Criterion) {
     let mut group = c.benchmark_group("public_value_commitment");
     for (name, value) in [
         ("zero", ValueSum::default()),
-        ("fee", NoteValue::from_raw(10_000) - NoteValue::ZERO),
+        ("fee", NoteValue::from_raw(SAMPLE_FEE) - NoteValue::ZERO),
         (
             "negative_fee",
-            NoteValue::ZERO - NoteValue::from_raw(10_000),
+            NoteValue::ZERO - NoteValue::from_raw(SAMPLE_FEE),
         ),
-        ("i64_min", NoteValue::ZERO - NoteValue::from_raw(1u64 << 63)),
+        (
+            "i64_min",
+            NoteValue::ZERO - NoteValue::from_raw(i64::MIN.unsigned_abs()),
+        ),
         ("u64_max", NoteValue::from_raw(u64::MAX) - NoteValue::ZERO),
     ] {
         group.bench_with_input(BenchmarkId::from_parameter(name), &value, |b, value| {

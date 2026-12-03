@@ -378,18 +378,21 @@ impl ValueCommitment {
     pub fn derive_public(value: ValueSum) -> Self {
         let mut magnitude = u64::try_from(value.0.abs()).expect("value must be in valid range");
         let mut commitment = pallas::Point::identity();
-        // Signed radix-64 digits need at most eleven windows for a u64, including carry.
-        // Both the lookup indices and the branches depend only on this public value.
+        // Signed radix-`RADIX` digits need at most `WINDOWS` windows for a u64,
+        // including carry. Both the lookup indices and the branches depend only on
+        // this public value.
         for window in &commitment_table::TABLE {
             if magnitude == 0 {
                 break;
             }
-            // The mask bounds this digit to 0..64, which fits in usize.
-            let digit = (magnitude & 63) as usize;
-            magnitude >>= 6;
-            if digit > 32 {
+            // The mask bounds this digit to 0..RADIX, which fits in usize.
+            let digit = (magnitude & commitment_table::DIGIT_MASK) as usize;
+            magnitude >>= commitment_table::WINDOW_BITS;
+            if digit > commitment_table::HALF_RADIX {
+                // Rewrite as the negative digit `digit - RADIX` and carry one.
                 magnitude += 1;
-                commitment -= &window[64 - digit - 1];
+                let negated = commitment_table::RADIX as usize - digit;
+                commitment -= &window[negated - 1];
             } else if digit != 0 {
                 commitment += &window[digit - 1];
             }
