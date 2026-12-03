@@ -1,7 +1,7 @@
 use super::{
     commitment_table::{DIGIT_MASK, HALF_RADIX, TABLE, WINDOWS, WINDOW_BITS},
-    testing::{arb_trapdoor, arb_value_sum},
-    ValueCommitTrapdoor, ValueCommitment, ValueSum,
+    testing::{arb_trapdoor, arb_value_sum, arb_value_sum_bounded},
+    NoteValue, ValueCommitTrapdoor, ValueCommitment, ValueSum,
 };
 use crate::constants::fixed_bases::{
     value_commit_v, VALUE_COMMITMENT_PERSONALIZATION, VALUE_COMMITMENT_R_BYTES,
@@ -19,6 +19,13 @@ const EXPECTED_TABLE_BYTES: usize = 22_528;
 
 /// A typical fee in zatoshis, as a representative small public value balance.
 const SAMPLE_FEE: u64 = 10_000;
+
+/// Upper bound on the magnitudes drawn for realistic balances (about 11,000 ZEC).
+///
+/// `arb_value_sum` draws uniformly from the whole `VALUE_SUM_RANGE`, so it almost
+/// never yields a magnitude below `2^40`, which is where fees and real balances
+/// live and where only the low windows of the table are used.
+const SMALL_VALUE_BOUND: u64 = 1 << 40;
 
 // Preserve the original hash-to-curve arithmetic as a differential oracle.
 fn original_derive(value: ValueSum, rcv: ValueCommitTrapdoor) -> ValueCommitment {
@@ -142,7 +149,10 @@ fn public_balance_matches_original_arithmetic() {
 proptest! {
     #[test]
     fn public_balance_matches_original_for_arbitrary_values(
-        value in arb_value_sum(),
+        value in prop_oneof![
+            arb_value_sum(),
+            arb_value_sum_bounded(NoteValue::from_raw(SMALL_VALUE_BOUND)),
+        ],
         rcv in arb_trapdoor(),
     ) {
         let public = ValueCommitment::derive_public(value).to_bytes();
