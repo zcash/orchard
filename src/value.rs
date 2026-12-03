@@ -397,6 +397,7 @@ impl ValueCommitment {
                 commitment += &window[digit - 1];
             }
         }
+        debug_assert_eq!(magnitude, 0, "WINDOWS windows must absorb every carry");
         ValueCommitment(if value.0.is_negative() {
             -commitment
         } else {
