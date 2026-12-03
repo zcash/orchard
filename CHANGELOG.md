@@ -38,12 +38,12 @@ and this project adheres to Rust's notion of
   wrappers over the per-action APIs. When signing action by action with
   `pczt::Action::sign` or `pczt::Action::apply_signature`, pass the digest indexed to
   that action.
-- Public value-balance commitments use a compile-time embedded 22 KiB fixed-base
-  table instead of double-and-add. Secret-bearing commitments are unchanged.
-- Binding validating key derivation uses the public value-balance constructor.
-- Value commitments reuse the existing fixed generators instead of deriving
-  them with hash-to-curve on each call. Secret-bearing scalar multiplication
-  remains unchanged.
+- Binding validating key derivation commits to the public value balance with
+  `ValueCommitment::derive_public`, which uses a 22 KiB fixed-base table embedded
+  at compile time instead of a full scalar multiplication.
+- `ValueCommitment::derive` reuses the precomputed value-commitment generators
+  instead of deriving them with hash-to-curve on each call. Its scalar
+  multiplication is unchanged.
 
 ## [0.16.0] - 2026-09-29
 
