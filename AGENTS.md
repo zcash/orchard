@@ -96,3 +96,25 @@ and is a payment-protocol crate, so some librustzcash conventions about database
     by this method: say so rather than counting it as covered.
   - **Timeout**: treat it as caught only if the mutant loops forever; otherwise
     raise the timeout and rerun.
+
+## Pull Requests
+
+- **A reviewer who commits on top of a PR they approve must publish a recap
+  before merging it, showing the diff is purely cosmetic.** Without one, the
+  author has to re-review their own PR to learn what changed under their name.
+  Post the recap as a PR comment, after pushing and before merging, and:
+  - Name the author's last commit and diff the PR head against it
+    (`git diff <author-last-commit> HEAD`).
+  - State which production lines changed, if any, and why their behavior is
+    unchanged: for example, a literal replaced by a named constant of the same
+    value. Show that additions outside production code are confined to tests,
+    examples, CI and docs (`git diff -U0` hunks inside `mod tests`, not in the
+    code under review).
+  - Show that generated or data files are byte-identical, or explain exactly
+    what changed in them.
+  - List each added commit by hash with a one-line reason.
+  - Separate follow-ups that do not block the merge, with links to where each
+    is tracked.
+
+  If the diff is not purely cosmetic, because some behavior changed, do not
+  merge: ask the author to review it first.
