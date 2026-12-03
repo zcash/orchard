@@ -27,7 +27,7 @@ use crate::{
     note_encryption::BundleDomain,
     primitives::redpallas::{self, Binding, SpendAuth},
     tree::Anchor,
-    value::{ValueCommitTrapdoor, ValueCommitment, ValueSum},
+    value::{ValueCommitment, ValueSum},
     Proof, ProtocolVersion, ValuePool,
 };
 
@@ -807,10 +807,7 @@ impl<T: Authorization, V: Copy + Into<i64>> Bundle<T, V> {
             .iter()
             .map(|a| a.cv_net())
             .sum::<ValueCommitment>()
-            - ValueCommitment::derive(
-                ValueSum::from_raw(self.value_balance.into()),
-                ValueCommitTrapdoor::zero(),
-            ))
+            - ValueCommitment::derive_public(ValueSum::from_raw(self.value_balance.into())))
         .into_bvk()
     }
 }
@@ -1316,6 +1313,7 @@ pub(crate) mod tests {
     use super::{
         Authorized, Bundle, BundleError, BundleVersion, CommitmentError, Flags, TxVersion,
     };
+    use crate::value::{ValueCommitTrapdoor, ValueCommitment, ValueSum};
     use crate::Proof;
 
     #[cfg(feature = "circuit")]
@@ -1543,6 +1541,33 @@ pub(crate) mod tests {
             prop_assert_eq!(
                 Flags::from_byte(encoded, BundleVersion::orchard_v3()),
                 Some(disabled)
+            );
+        }
+
+        #[test]
+        fn binding_validating_key_matches_constant_time_commitment(bundle in arb_bundle(3)) {
+            // A value balance outside `i64` cannot appear in a transaction, and
+            // `binding_validating_key` is only defined for balances that convert to it.
+            let bundle = bundle.try_map_value_balance(i64::try_from);
+            prop_assume!(bundle.is_ok());
+            let bundle = bundle.unwrap();
+
+            // Recompute the key with the constant-time constructor, which never reads
+            // the fixed-base table behind `derive_public`.
+            let expected = (bundle
+                .actions()
+                .iter()
+                .map(|a| a.cv_net())
+                .sum::<ValueCommitment>()
+                - ValueCommitment::derive(
+                    ValueSum::from_raw(*bundle.value_balance()),
+                    ValueCommitTrapdoor::zero(),
+                ))
+            .into_bvk();
+
+            prop_assert_eq!(
+                <[u8; 32]>::from(bundle.binding_validating_key()),
+                <[u8; 32]>::from(expected)
             );
         }
 

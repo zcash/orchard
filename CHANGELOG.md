@@ -24,6 +24,8 @@ and this project adheres to Rust's notion of
 - `orchard::bundle::BatchValidator::add_bundle_with_sighashes`, which queues every
   action under its own sighash and the binding signature under a separate one.
 - `orchard::bundle::BatchError::SighashCountMismatch`
+- `orchard::value::ValueCommitment::derive_public`, a variable-time commitment
+  constructor for public values with a zero trapdoor.
 
 ### Changed
 - `bundle::Authorization` requires an `Anchor` associated type. Complete states
@@ -36,6 +38,12 @@ and this project adheres to Rust's notion of
   wrappers over the per-action APIs. When signing action by action with
   `pczt::Action::sign` or `pczt::Action::apply_signature`, pass the digest indexed to
   that action.
+- Binding validating key derivation commits to the public value balance with
+  `ValueCommitment::derive_public`, which uses a 22 KiB fixed-base table embedded
+  at compile time instead of a full scalar multiplication.
+- `ValueCommitment::derive` reuses the precomputed value-commitment generators
+  instead of deriving them with hash-to-curve on each call. Its scalar
+  multiplication is unchanged.
 
 ## [0.16.0] - 2026-09-29
 

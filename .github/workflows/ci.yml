@@ -118,6 +118,22 @@ jobs:
       - name: Build benchmarks
         run: cargo build --benches
 
+  commitment-table:
+    name: Public value-commitment table is up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The table in `src/value/commitment_table.rs` is generated. Regenerate it and fail
+      # if it differs from the committed copy, so the generator and the table cannot drift.
+      - name: Regenerate the table
+        run: cargo run --example generate_value_commitment_table
+      - name: Format the regenerated table
+        run: cargo fmt
+      - name: Verify the committed table matches
+        run: git diff --exit-code src/value/commitment_table.rs
+
   book:
     name: Book tests
     runs-on: ubuntu-latest
