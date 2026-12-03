@@ -107,6 +107,23 @@ jobs:
         working-directory: ./ci-build
         run: cargo build --verbose --target ${{ matrix.target }}
 
+  signer-size:
+    name: Signer path size
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Builds a no_std probe that signs a PCZT action, as a hardware signer does, and fails
+      # if it links verification-only data, a new large table, or exceeds its flash budget.
+      # See .github/signer-probe/check.sh for the checks and how to update the budget.
+      - name: Add the target and the LLVM tools
+        run: |
+          rustup target add thumbv7em-none-eabihf
+          rustup component add llvm-tools
+      - name: Check the signer path size
+        run: .github/signer-probe/check.sh
+
   bitrot:
     name: Bitrot check
     runs-on: ubuntu-latest
