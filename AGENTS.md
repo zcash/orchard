@@ -51,6 +51,23 @@ and is a payment-protocol crate, so some librustzcash conventions about database
   strategy is the fixture) and focus on assertions. Downstream crates reuse these
   strategies through the `test-dependencies` feature.
 
+- **Keep the signing path small: hardware signers link this crate.** Devices
+  with little flash and RAM build orchard `no_std` to sign PCZTs (Keystone's
+  firmware depends on it with `default-features = false`). Any large constant
+  data, such as a precomputed table of curve points, must follow these rules:
+  - Store it as a `static` or `const` built at compile time, never built at
+    runtime or on the heap, so it costs read-only flash and no RAM.
+  - Reference it only from the code path that needs it. The linker drops a
+    `static` nothing references, so data reachable only from verification
+    (`Bundle::binding_validating_key`, `BatchValidator`) never reaches a
+    signer. Do not call it from the signer path (`keys`, `pczt::Signer`, the
+    redactor, note encryption) without measuring the cost, and put it behind
+    a cargo feature if a signer would pay for it.
+  - State its size in the changelog entry and the PR description, and measure
+    it: build a release binary that calls the new API and one that does not,
+    compare their sizes, and check with `nm` that the data is absent when the
+    API is unused.
+
 ## Testing
 
 - Property tests use `proptest`. Expose reusable strategies through the
@@ -58,3 +75,24 @@ and is a payment-protocol crate, so some librustzcash conventions about database
   convention above), so other crates in the ecosystem reuse them instead of
   re-deriving fixtures. A `#[test]` that hand-builds the values it exercises is a
   smell: extract the value-building into an `arb_*` and drive the test with it.
+
+- **Run `cargo mutants` whenever you are asked to review a change or to check
+  its tests.** Passing tests only show the code agrees with them; mutation
+  testing shows whether they would notice the code being wrong. Scope it to the
+  functions the change touches, and the tests that exercise them:
+
+  ```sh
+  cargo mutants -f src/value.rs --re 'derive_public' -- --lib value::
+  ```
+
+  Report the outcome counts (caught, missed, unviable, timeout) in the review.
+  Read each kind as follows:
+  - **Missed**: either add a test that kills it, or show it is an
+    *equivalent* mutant and say why in the review. For example, changing
+    `digit > HALF_RADIX` to `>=` in `derive_public` only picks the other
+    signed-digit encoding of the same point, so no test can catch it.
+  - **Unviable**: the mutant did not compile, so it says nothing about the
+    tests. If every mutant of a function is unviable, the function is untested
+    by this method: say so rather than counting it as covered.
+  - **Timeout**: treat it as caught only if the mutant loops forever; otherwise
+    raise the timeout and rerun.
