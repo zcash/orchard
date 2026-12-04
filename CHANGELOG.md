@@ -24,7 +24,7 @@ and this project adheres to Rust's notion of
 ### Changed
 - Migrated to `incrementalmerkletree 0.9.1`, `sinsemilla 0.2.1`.
 - The `multicore` feature flag now enables the `std` feature flag and the
-  `rayon` dependency.
+  `rayon` dependency, so it can no longer be enabled in a `no_std` build.
 - `orchard::tree::MerkleHashOrchard::combine_batch` now runs in variable time.
   It returns the same nodes as before. Use it only for public tree nodes.
 
