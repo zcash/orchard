@@ -22,6 +22,11 @@ of Orchard's 52-word Merkle messages with at least `3473408` bytes (53 rows of
 below the Merkle minimum. Table metadata and hashing scratch space require
 additional memory.
 
+The tables also cover the 51-word `CommitIvk` message, so the first incoming
+viewing key derivation builds them as well, and every derivation then reads
+table entries at indices taken from the secret `nk`. Hardware signers and other
+memory-constrained devices should leave `runtime-precomputation` off.
+
 To benchmark batches with tables enabled:
 
 ```sh
