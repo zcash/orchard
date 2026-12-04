@@ -15,7 +15,9 @@ and this project adheres to Rust's notion of
 - `runtime-precomputation` feature flag, which enables the `merkle-table`
   feature of `sinsemilla`. The first Merkle hash or incoming viewing key
   derivation then builds lookup tables of at least 3473408 bytes, which are
-  kept until the process exits.
+  kept until the process exits. Incoming viewing key derivation reads these
+  tables at indices taken from the secret `nk`, so hardware signers should
+  leave the feature flag off.
 - `orchard::tree::testing::arb_merkle_hash`, behind the `test-dependencies`
   feature flag.
 
