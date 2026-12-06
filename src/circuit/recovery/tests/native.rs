@@ -13,14 +13,16 @@ use crate::{
 
 use super::super::{
     tree::{LegacyLeaf, RecoveryAnchor, RecoveryPath, RecoveryTree},
-    Scalar, KEY_BYTES, QK_CONTEXT, RIVK_EXT_DOMAIN,
+    Scalar, KEY_BYTES,
 };
 
 const QSK_DOMAIN: u8 = 0x0c;
+const RIVK_EXT_DOMAIN: u8 = 0x0d;
+const QK_CONTEXT: &str = "Zcash ZIP 2005 qk-derivation v1";
 
-pub(super) struct RecoverySpendingKey(pub(super) [u8; KEY_BYTES]);
+struct RecoverySpendingKey([u8; KEY_BYTES]);
 
-pub(super) fn prf_expand(input: &[u8; KEY_BYTES], domain: u8) -> blake2b_simd::State {
+fn prf_expand(input: &[u8; KEY_BYTES], domain: u8) -> blake2b_simd::State {
     let mut state = blake2b_simd::Params::new()
         .personal(PRF_EXPAND_PERSONALIZATION)
         .to_state();
@@ -29,12 +31,12 @@ pub(super) fn prf_expand(input: &[u8; KEY_BYTES], domain: u8) -> blake2b_simd::S
 }
 
 impl RecoverySpendingKey {
-    pub(super) fn derive(sk: &SpendingKey) -> Self {
+    fn derive(sk: &SpendingKey) -> Self {
         let expanded = prf_expand(sk.to_bytes(), QSK_DOMAIN).finalize();
         Self(expanded.as_bytes()[..KEY_BYTES].try_into().unwrap())
     }
 
-    pub(super) fn external_rivk(&self, fvk: &FullViewingKey) -> Scalar {
+    fn external_rivk(&self, fvk: &FullViewingKey) -> Scalar {
         let qk = blake3::derive_key(QK_CONTEXT, &self.0);
         // The first two encoded FVK components are the canonical ak and nk.
         let bytes = fvk.to_bytes();

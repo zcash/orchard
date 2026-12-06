@@ -1,13 +1,17 @@
-//! Private PRF preimages for both ZIP 2005 recovery-key branches and scopes.
+//! Key binding and incoming viewing keys for the shared ZIP 2005 spending key.
 
 use alloc::vec::Vec;
 
+use super::KEY_BYTES;
 use super::{
-    hash::{HashConfig, Hasher, NIBBLES, NIBBLES_PER_BYTE},
+    blake2b::{HashConfig, Hasher, NIBBLES, NIBBLES_PER_BYTE},
     reduction::ReductionConfig,
-    Cell, Fp, Scalar,
+    Cell, Config, Fp, Scalar,
 };
-use super::{KEY_BYTES, QK_CONTEXT, RIVK_EXT_DOMAIN};
+use crate::constants::{
+    fixed_bases::spend_auth_g::generator as spend_auth_generator, OrchardCommitDomains,
+    L_ORCHARD_BASE,
+};
 use halo2_proofs::{
     circuit::{Layouter, Value},
     plonk::Error,
@@ -52,31 +56,6 @@ impl HashConfig {
             external_rivk: reduction
                 .reduce::<Scalar>(layouter.namespace(|| "legacy rivk mod Fq"), &rivk_hash)?,
         })
-    }
-
-    /// Bind qsk to qk with BLAKE3 and derive rivk_ext from qk, ak and nk.
-    /// The PRF takes ak as its x-coordinate alone, whichever sign the
-    /// point has.
-    pub(super) fn quantum_external_rivk_limbs(
-        &self,
-        reduction: &ReductionConfig,
-        mut layouter: impl Layouter<Fp>,
-        qsk: Value<[u8; KEY_BYTES]>,
-        ak_words: &[Cell],
-        nk_words: &[Cell],
-    ) -> Result<Vec<Cell>, Error> {
-        let digest = layouter.assign_region(
-            || "ZIP 2005 qsk and external rivk",
-            |mut region| {
-                let mut hasher = Hasher::new(self, &mut region)?;
-                let secret = hasher.assign_preimage(&qsk.transpose_array())?;
-                let qk = hasher.blake3(QK_CONTEXT, &secret)?;
-                let ak = hasher.encode_words(ak_words.iter())?;
-                let nk = hasher.encode_words(nk_words.iter())?;
-                hasher.expand_rivk(&qk, RIVK_EXT_DOMAIN, &ak, &nk)
-            },
-        )?;
-        reduction.reduce::<Scalar>(layouter.namespace(|| "qsk rivk_ext mod Fq"), &digest)
     }
 
     /// Derive the internal incoming-viewing-key randomness from rivk_ext.
@@ -129,6 +108,57 @@ impl Hasher<'_, '_> {
         message.extend_from_slice(nk_encoding);
         self.hash(&message)
     }
+}
+
+pub(super) fn derive_keys(
+    config: &Config,
+    mut layouter: impl Layouter<Fp>,
+    sk: Value<[u8; KEY_BYTES]>,
+) -> Result<(Cell, [Cell; 2]), Error> {
+    let Config {
+        hash,
+        reduction,
+        curve,
+        ..
+    } = config;
+    let keys = hash.legacy_key_limbs(reduction, layouter.namespace(|| "legacy key PRFs"), sk)?;
+    let ask = reduction.limb_bits(layouter.namespace(|| "ask bits"), &keys.ask)?;
+    let ak = curve.multiply(layouter.namespace(|| "ak"), spend_auth_generator(), &ask)?;
+    let ak = reduction.base_words(layouter.namespace(|| "canonical ak"), &ak.inner().x())?;
+    let nk = reduction.base_from_words(layouter.namespace(|| "nk"), &keys.nk)?;
+    let internal_rivk = hash.internal_rivk_limbs(
+        reduction,
+        layouter.namespace(|| "internal rivk"),
+        &keys.external_rivk,
+        &ak,
+        &keys.nk,
+    )?;
+
+    let ak_bits = reduction.limb_bits(layouter.namespace(|| "ak bits"), &ak)?;
+    let nk_bits = reduction.limb_bits(layouter.namespace(|| "nk bits"), &keys.nk)?;
+    let message = [&ak_bits[..L_ORCHARD_BASE], &nk_bits[..L_ORCHARD_BASE]].concat();
+    let domain = OrchardCommitDomains::CommitIvk;
+    let ivk_hash =
+        curve.sinsemilla_hash(layouter.namespace(|| "shared IVK hash"), &domain, &message)?;
+
+    let mut derive_ivk = |scope: &'static str, rivk: &[Cell]| {
+        let mut layouter = layouter.namespace(|| scope);
+        let bits = reduction.limb_bits(layouter.namespace(|| "rivk bits"), rivk)?;
+        let ivk = curve
+            .blind_sinsemilla(
+                layouter.namespace(|| "CommitIvk"),
+                &domain,
+                &ivk_hash,
+                &bits,
+            )?
+            .inner()
+            .x();
+        reduction.require_nonzero(layouter.namespace(|| "nonzero ivk"), &ivk)?;
+        Ok::<_, Error>(ivk)
+    };
+    let external = derive_ivk("external ivk", &keys.external_rivk)?;
+    let internal = derive_ivk("internal ivk", &internal_rivk)?;
+    Ok((nk, [external, internal]))
 }
 
 #[cfg(test)]

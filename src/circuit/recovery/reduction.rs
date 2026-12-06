@@ -12,7 +12,7 @@ use halo2_proofs::{
 };
 
 use super::{
-    hash::DIGEST_WORDS,
+    blake2b::DIGEST_WORDS,
     witness::{self, Witness},
     Cell, Fp, FIELD_BYTES, WORD_BYTES,
 };

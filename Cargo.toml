@@ -76,7 +76,6 @@ proptest = { version = "1", optional = true }
 
 [dev-dependencies]
 blake3 = "1.8"
-chacha20 = { version = "0.10", default-features = false, features = ["rng"] }
 criterion = "0.5"
 halo2_gadgets = { version = "0.6", features = ["test-dependencies"] }
 halo2_proofs = { version = "0.4", default-features = false, features = ["unstable-plonk-fri"] }

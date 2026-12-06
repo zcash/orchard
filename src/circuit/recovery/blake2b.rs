@@ -1,7 +1,4 @@
-//! Shared hash constraints for ZIP 2005 recovery.
-//!
-//! BLAKE2b constrains note randomness and key expansion. BLAKE3 handles
-//! quantum-key derivation.
+//! The BLAKE2b constraints for ZIP 2005 note and key derivation.
 
 use alloc::{vec, vec::Vec};
 
@@ -17,8 +14,6 @@ use halo2_proofs::{
     plonk::{Advice, Circuit, Column, ConstraintSystem, Error, Instance, Selector, TableColumn},
     poly::Rotation,
 };
-
-mod blake3;
 
 /// BLAKE2b parameters from RFC 7693, Sections 2.1, 2.6 and 2.7.
 const IV: [u64; 8] = [

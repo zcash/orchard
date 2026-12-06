@@ -1833,7 +1833,6 @@ dependencies = [
  "bitvec",
  "blake2b_simd",
  "blake3",
- "chacha20",
  "corez",
  "criterion",
  "ff",
