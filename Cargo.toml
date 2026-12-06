@@ -75,8 +75,12 @@ memuse = { version = "0.2.2", default-features = false }
 proptest = { version = "1", optional = true }
 
 [dev-dependencies]
+blake3 = "1.8"
+chacha20 = { version = "0.10", default-features = false, features = ["rng"] }
 criterion = "0.5"
 halo2_gadgets = { version = "0.6", features = ["test-dependencies"] }
+halo2_proofs = { version = "0.4", default-features = false, features = ["unstable-plonk-fri"] }
+num-bigint = "0.4"
 hex = "0.4"
 proptest = "1"
 rand = { version = "0.10", features = ["chacha", "std", "std_rng", "sys_rng", "thread_rng"] }
@@ -128,3 +132,9 @@ debug = true
 
 [profile.bench]
 debug = true
+
+# Ironwood recovery tests use the PLONK-FRI backend from Halo 2 PR #1016.
+[patch.crates-io]
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "fc3af8ded9b326eb9e4d1c55430e623de9628793" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "fc3af8ded9b326eb9e4d1c55430e623de9628793" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "fc3af8ded9b326eb9e4d1c55430e623de9628793" }

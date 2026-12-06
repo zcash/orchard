@@ -70,6 +70,9 @@ mod note_commit;
 #[cfg(feature = "unstable-voting-circuits")]
 pub mod note_commit;
 
+#[cfg(test)]
+mod recovery;
+
 pub use crate::Proof;
 
 /// Size of the Orchard circuit.
