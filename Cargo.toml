@@ -43,6 +43,7 @@ rand_core = { version = "0.10", default-features = false }
 
 # Zcash protocol
 blake2b_simd = { version = "1", default-features = false }
+blake3 = { version = "1.8", optional = true }
 bitvec = { version = "1", default-features = false }
 incrementalmerkletree = "0.9.1"
 zcash_note_encryption = "0.5.1"
@@ -104,6 +105,7 @@ unstable-voting-circuits = []
 multicore = ["std", "dep:rayon", "halo2_proofs?/multicore"]
 dev-graph = ["halo2_proofs?/dev-graph", "image", "plotters"]
 verifier-fingerprint = ["circuit", "halo2_proofs/unstable-verifier-fingerprint"]
+recovery-circuit = ["circuit", "dep:blake3", "halo2_gadgets/unstable-plonk-bitz", "test-dependencies"]
 test-dependencies = ["proptest", "rand/std", "rand/std_rng"]
 zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroize"]
 # Sinsemilla's position-weighted tables, built on first use, covering Orchard Merkle messages.
@@ -137,3 +139,9 @@ debug = true
 
 [profile.bench]
 debug = true
+
+# Halo 2 PR #1019 provides Hinoki and the recovery gadgets.
+[patch.crates-io]
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "72e15bcee1eda57577967bdf2ea60b52b3a8c97b" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "72e15bcee1eda57577967bdf2ea60b52b3a8c97b" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "72e15bcee1eda57577967bdf2ea60b52b3a8c97b" }
