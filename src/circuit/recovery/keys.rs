@@ -1,19 +1,38 @@
-//! The `PRF^expand` derivations of the key components that the join-split binds to `sk`.
+//! Derive the legacy key components that the join-split binds to `sk`.
 
 use alloc::vec::Vec;
 
+use crate::constants::fixed_bases::spend_auth_g::generator as spend_auth_generator;
+
+use halo2_gadgets::{
+    blake2b::{Blake2bConfig, Blake2bHasher},
+    ecc::chip::CompleteCurveConfig,
+    utilities::reduction::ReductionConfig,
+};
+
 use super::{
-    blake2b::{
-        HashConfig, Hasher, ASK_DOMAIN, INTERNAL_RIVK_DOMAIN, LEGACY_RIVK_DOMAIN, NIBBLES_PER_BYTE,
-        NK_DOMAIN,
-    },
-    reduction::ReductionConfig,
+    prf_expand::{prf_expand, ASK_DOMAIN, INTERNAL_RIVK_DOMAIN, LEGACY_RIVK_DOMAIN, NK_DOMAIN},
     Cell, Fp, Scalar, KEY_BYTES,
 };
 use halo2_proofs::{
     circuit::{Layouter, Value},
     plonk::Error,
 };
+
+/// Derive the x-coordinate of the nonidentity spend validating point.
+pub(super) fn spend_validating_key_x(
+    curve: &CompleteCurveConfig,
+    reduction: &ReductionConfig,
+    layouter: &mut impl Layouter<Fp>,
+    ask: &[Cell],
+) -> Result<Cell, Error> {
+    let ask = reduction.limb_bits(layouter.namespace(|| "ask bits"), ask)?;
+    let ak = curve.multiply(layouter.namespace(|| "ak"), spend_auth_generator(), &ask)?;
+    // ZIP 2005 requires a nonidentity point. On Pallas only the gadget's
+    // encoding of the identity has y = 0.
+    reduction.require_nonzero(layouter.namespace(|| "nonidentity ak"), &ak.y())?;
+    Ok(ak.x())
+}
 
 /// Canonical radix-2^64 limbs. The scalar and base values use distinct moduli.
 pub(super) struct LegacyKeyLimbs {
@@ -22,89 +41,62 @@ pub(super) struct LegacyKeyLimbs {
     pub(super) external_rivk: Vec<Cell>,
 }
 
-impl HashConfig {
-    pub(super) fn legacy_key_limbs(
-        &self,
-        randomness_hash: &HashConfig,
-        reduction: &ReductionConfig,
-        mut layouter: impl Layouter<Fp>,
-        spending_key: Value<[u8; KEY_BYTES]>,
-    ) -> Result<LegacyKeyLimbs, Error> {
-        let (key, ask_hash, nk_hash) = layouter.assign_region(
-            || "ZIP 2005 ask and nk PRFs",
-            |mut region| {
-                let mut hasher = Hasher::new(self, &mut region)?;
-                let key = hasher.assign_preimage(&spending_key.transpose_array())?;
-                let ask_hash = hasher.expand_key(&key, ASK_DOMAIN)?;
-                let nk_hash = hasher.expand_key(&key, NK_DOMAIN)?;
-                Ok((key, ask_hash, nk_hash))
-            },
-        )?;
-        // Hash the same constrained spending-key nibbles in the second lane.
-        let rivk_hash = layouter.assign_region(
-            || "ZIP 2005 external rivk PRF",
-            |mut region| {
-                let mut hasher = Hasher::new(randomness_hash, &mut region)?;
-                hasher.expand_key(&key, LEGACY_RIVK_DOMAIN)
-            },
-        )?;
+/// Derive `ask`, `nk` and the external `rivk` from the spending key, as canonical
+/// limbs. `randomness_hash` is the lane that hashes the external `rivk`.
+pub(super) fn legacy_key_limbs(
+    hash: &Blake2bConfig,
+    randomness_hash: &Blake2bConfig,
+    reduction: &ReductionConfig,
+    mut layouter: impl Layouter<Fp>,
+    spending_key: Value<[u8; KEY_BYTES]>,
+) -> Result<LegacyKeyLimbs, Error> {
+    let (key, ask_hash, nk_hash) = layouter.assign_region(
+        || "ZIP 2005 ask and nk PRFs",
+        |mut region| {
+            let mut hasher = Blake2bHasher::new(hash, &mut region)?;
+            let key = hasher.assign_preimage(&spending_key.transpose_array())?;
+            let ask_hash = prf_expand(&mut hasher, &key, ASK_DOMAIN, &[])?;
+            let nk_hash = prf_expand(&mut hasher, &key, NK_DOMAIN, &[])?;
+            Ok((key, ask_hash, nk_hash))
+        },
+    )?;
+    // Hash the same constrained spending-key nibbles in the second lane.
+    let rivk_hash = layouter.assign_region(
+        || "ZIP 2005 external rivk PRF",
+        |mut region| {
+            let mut hasher = Blake2bHasher::new(randomness_hash, &mut region)?;
+            prf_expand(&mut hasher, &key, LEGACY_RIVK_DOMAIN, &[])
+        },
+    )?;
 
-        Ok(LegacyKeyLimbs {
-            ask: reduction.reduce::<Scalar>(layouter.namespace(|| "ask mod Fq"), &ask_hash)?,
-            nk: reduction.reduce::<Fp>(layouter.namespace(|| "nk mod Fp"), &nk_hash)?,
-            external_rivk: reduction
-                .reduce::<Scalar>(layouter.namespace(|| "legacy rivk mod Fq"), &rivk_hash)?,
-        })
-    }
-
-    /// Derive the internal incoming-viewing-key randomness from rivk_ext.
-    pub(super) fn internal_rivk_limbs(
-        &self,
-        reduction: &ReductionConfig,
-        mut layouter: impl Layouter<Fp>,
-        external_rivk: &[Cell],
-        ak_words: &[Cell],
-        nk_words: &[Cell],
-    ) -> Result<Vec<Cell>, Error> {
-        let digest = layouter.assign_region(
-            || "ZIP 32 internal rivk",
-            |mut region| {
-                let mut hasher = Hasher::new(self, &mut region)?;
-                let key = hasher.encode_words(external_rivk.iter())?;
-                let ak = hasher.encode_words(ak_words.iter())?;
-                let nk = hasher.encode_words(nk_words.iter())?;
-                hasher.expand_rivk(&key, INTERNAL_RIVK_DOMAIN, &ak, &nk)
-            },
-        )?;
-        reduction.reduce::<Scalar>(layouter.namespace(|| "internal rivk mod Fq"), &digest)
-    }
+    Ok(LegacyKeyLimbs {
+        ask: reduction.reduce::<Scalar>(layouter.namespace(|| "ask mod Fq"), &ask_hash)?,
+        nk: reduction.reduce::<Fp>(layouter.namespace(|| "nk mod Fp"), &nk_hash)?,
+        external_rivk: reduction
+            .reduce::<Scalar>(layouter.namespace(|| "legacy rivk mod Fq"), &rivk_hash)?,
+    })
 }
 
-impl Hasher<'_, '_> {
-    fn expand_key(&mut self, key: &[Cell], domain: u8) -> Result<Vec<Cell>, Error> {
-        assert_eq!(key.len(), KEY_BYTES * NIBBLES_PER_BYTE);
-        let mut message = key.to_vec();
-        message.extend_from_slice(&self.constant_byte(domain));
-        self.hash(&message)
-    }
-
-    fn expand_rivk(
-        &mut self,
-        key: &[Cell],
-        domain: u8,
-        ak_encoding: &[Cell],
-        nk_encoding: &[Cell],
-    ) -> Result<Vec<Cell>, Error> {
-        assert_eq!(key.len(), KEY_BYTES * NIBBLES_PER_BYTE);
-        assert_eq!(ak_encoding.len(), KEY_BYTES * NIBBLES_PER_BYTE);
-        assert_eq!(nk_encoding.len(), KEY_BYTES * NIBBLES_PER_BYTE);
-        let mut message = Vec::with_capacity((KEY_BYTES * 3 + 1) * NIBBLES_PER_BYTE);
-        message.extend_from_slice(key);
-        message.extend_from_slice(&self.constant_byte(domain));
-        message.extend_from_slice(ak_encoding);
-        message.extend_from_slice(nk_encoding);
-        self.hash(&message)
-    }
+/// Derive the internal incoming-viewing-key randomness from rivk_ext.
+pub(super) fn internal_rivk_limbs(
+    hash: &Blake2bConfig,
+    reduction: &ReductionConfig,
+    mut layouter: impl Layouter<Fp>,
+    external_rivk: &[Cell],
+    ak_words: &[Cell],
+    nk_words: &[Cell],
+) -> Result<Vec<Cell>, Error> {
+    let digest = layouter.assign_region(
+        || "ZIP 32 internal rivk",
+        |mut region| {
+            let mut hasher = Blake2bHasher::new(hash, &mut region)?;
+            let key = hasher.encode_words(external_rivk.iter())?;
+            let ak = hasher.encode_words(ak_words.iter())?;
+            let nk = hasher.encode_words(nk_words.iter())?;
+            prf_expand(&mut hasher, &key, INTERNAL_RIVK_DOMAIN, &[&ak, &nk])
+        },
+    )?;
+    reduction.reduce::<Scalar>(layouter.namespace(|| "internal rivk mod Fq"), &digest)
 }
 
 #[cfg(test)]
@@ -116,71 +108,90 @@ mod tests {
         test_runner::TestRunner,
     };
 
-    use super::super::{curve::CompleteCurve, le_words};
+    use super::super::FIELD_WORDS;
     use super::*;
     use crate::{
         builder::testing::arb_spendable_note,
-        constants::fixed_bases::spend_auth_g::generator as spend_auth_generator,
-        keys::{FullViewingKey, Scope},
+        keys::{FullViewingKey, Scope, SpendingKey},
         value::NoteValue,
         NoteVersion,
     };
-    use ff::PrimeField;
+    use ff::{Field, PrimeField};
+    use halo2_gadgets::utilities::reduction::le_words;
     use halo2_proofs::{
         circuit::SimpleFloorPlanner,
         dev::MockProver,
-        plonk::{Circuit, ConstraintSystem},
+        plonk::{Circuit, Column, ConstraintSystem, Instance},
     };
 
     struct LegacyKeys {
         spending_key: Value<[u8; KEY_BYTES]>,
+        zero_ask: bool,
     }
 
     impl Circuit<Fp> for LegacyKeys {
-        type Config = (HashConfig, ReductionConfig, CompleteCurve);
+        type Config = (
+            Blake2bConfig,
+            ReductionConfig,
+            CompleteCurveConfig,
+            Column<Instance>,
+        );
         type FloorPlanner = SimpleFloorPlanner;
 
         fn without_witnesses(&self) -> Self {
             Self {
                 spending_key: Value::unknown(),
+                zero_ask: self.zero_ask,
             }
         }
 
         fn configure(meta: &mut ConstraintSystem<Fp>) -> Self::Config {
+            let instance = meta.instance_column();
+            meta.enable_equality(instance);
+            let constants = meta.fixed_column();
+            meta.enable_constant(constants);
+            let advices = core::array::from_fn(|_| meta.advice_column());
+            for advice in advices {
+                meta.enable_equality(advice);
+            }
             (
-                HashConfig::configure(meta),
+                Blake2bConfig::configure(meta),
                 ReductionConfig::configure(meta),
-                CompleteCurve::configure(meta),
+                CompleteCurveConfig::configure(meta, advices),
+                instance,
             )
         }
 
         fn synthesize(
             &self,
-            (hash, reduction, curve): Self::Config,
+            (hash, reduction, curve, instance): Self::Config,
             mut layouter: impl Layouter<Fp>,
         ) -> Result<(), Error> {
             hash.load_table(&mut layouter)?;
-            let limbs = hash.legacy_key_limbs(
+            let limbs = legacy_key_limbs(
+                &hash,
                 &hash,
                 &reduction,
                 layouter.namespace(|| "legacy key derivation"),
                 self.spending_key,
             )?;
             curve.load(&mut layouter)?;
-            let ask =
-                reduction.limb_bits(layouter.namespace(|| "canonical ask bits"), &limbs.ask)?;
-            let ak = curve.multiply(
-                layouter.namespace(|| "ak from the legacy spending key"),
-                spend_auth_generator(),
-                &ask,
-            )?;
-            let ak_x = ak.inner().x();
+            let ask = if self.zero_ask {
+                reduction.witness_words(
+                    &mut layouter,
+                    "zero ask limb",
+                    Value::known([0; FIELD_WORDS]),
+                )?
+            } else {
+                limbs.ask
+            };
+            let ak_x = spend_validating_key_x(&curve, &reduction, &mut layouter, &ask)?;
             for (row, cell) in core::iter::once(&ak_x)
                 .chain(&limbs.nk)
                 .chain(&limbs.external_rivk)
                 .enumerate()
             {
-                layouter.constrain_instance(cell.cell(), hash.instance, row)?;
+                layouter.constrain_instance(cell.cell(), instance, row)?;
             }
             Ok(())
         }
@@ -189,8 +200,7 @@ mod tests {
     // Three BLAKE2b compressions and their respective canonical reductions.
     const ROW_LOG: u32 = 16;
 
-    #[test]
-    fn matches_legacy_orchard_key_prfs() {
+    fn legacy_key_fixture() -> (SpendingKey, Vec<Fp>) {
         let (sk, _, _, _) = arb_spendable_note(NoteValue::ZERO, NoteVersion::V3)
             .new_tree(&mut TestRunner::deterministic())
             .unwrap()
@@ -207,11 +217,34 @@ mod tests {
             .flat_map(le_words)
             .map(Fp::from),
         );
+        (sk, expected)
+    }
+
+    #[test]
+    fn matches_legacy_orchard_key_prfs() {
+        let (sk, expected) = legacy_key_fixture();
         let circuit = LegacyKeys {
             spending_key: Value::known(*sk.to_bytes()),
+            zero_ask: false,
         };
         MockProver::run(ROW_LOG, &circuit, vec![expected])
             .unwrap()
             .assert_satisfied();
+    }
+
+    #[test]
+    fn rejects_zero_ask() {
+        let (sk, mut expected) = legacy_key_fixture();
+        // Supply zero after the hash and use the identity's x-coordinate.
+        // All other public inputs still match their derivations from sk.
+        expected[0] = Fp::ZERO;
+        let circuit = LegacyKeys {
+            spending_key: Value::known(*sk.to_bytes()),
+            zero_ask: true,
+        };
+        assert!(MockProver::run(ROW_LOG, &circuit, vec![expected])
+            .unwrap()
+            .verify()
+            .is_err());
     }
 }

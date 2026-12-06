@@ -23,8 +23,9 @@
 //!
 //! Neither test sees freedom that takes a change to two or more cells, each
 //! of which a constraint rejects on its own. The second samples the
-//! assignments of each site, and it does not replace what the gadgets of
-//! `halo2_gadgets` compute within themselves.
+//! assignments of each site, and it does not replace what a chip assigns
+//! without `rigidity`, such as the hints of complete addition and the state
+//! of Poseidon.
 
 use alloc::{string::String, vec, vec::Vec};
 use std::{
@@ -35,12 +36,10 @@ use std::{
     },
 };
 
-use super::super::{
-    witness::{self, Lie, Witness},
-    Fp, IronwoodJoinSplit, ROW_LOG,
-};
+use super::super::{Fp, IronwoodJoinSplit, ROW_LOG};
 use super::join_split_fixture;
 use ff::{Field, PrimeField};
+use halo2_gadgets::utilities::rigidity::{self as witness, Lie, Witness};
 use halo2_proofs::{
     circuit::{Layouter, SimpleFloorPlanner, Value},
     dev::{
@@ -439,7 +438,10 @@ impl Honest {
                 honest: computed,
                 told,
             } => {
-                let cell = (column, self.start[region as usize - 1] + offset);
+                let cell = (
+                    advice_column_index(column),
+                    self.start[region as usize - 1] + offset,
+                );
                 assert_eq!(
                     (honest[cell.0][cell.1], advice[cell.0][cell.1]),
                     (computed, told),
@@ -529,7 +531,7 @@ const LIES_PER_SITE: usize = 24;
 
 /// The sites of the recovery circuit where no constraint on the lied cell
 /// rejects every lie.
-const NOT_PINNED: [(&str, Rejection); 8] = [
+const NOT_PINNED: [(&str, Rejection); 7] = [
     // A limb of a reduction, like the quotient and remainder limbs below.
     // The carries of its integer equalities tie the limbs to the reduced
     // value, and the last carry has to be zero.
@@ -540,8 +542,6 @@ const NOT_PINNED: [(&str, Rejection); 8] = [
     // The nibbles of a word that a hash takes as input. The word that they
     // pack to is tied to the original a few rows on.
     ("encoded nibble", Rejection::Region),
-    // Private single-cell inputs, including scope and output value and psi.
-    ("note witness", Rejection::Nowhere),
     // The blinder is a private output witness in the modeled relation.
     ("output blinder limb", Rejection::Nowhere),
     // The note opening ties the two note preimages and the shared key to

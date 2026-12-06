@@ -22,24 +22,28 @@
 //! The module is laid out as the Action circuit is. This file holds the statement, as
 //! `circuit.rs` does: a [`Config`], a witness that implements [`Circuit`], an
 //! [`Instance`] of public inputs, and the functions above, which `synthesize` calls in
-//! the order of the statement. The submodules hold what the statement is built from:
+//! the order of the statement. [`Config`] owns the columns of the public inputs and of
+//! the constants, and the advice columns that its chips share. The submodules hold what
+//! the statement is built from:
 //!
-//! - `blake2b`, `curve`, `reduction` and `payment` are the chips;
-//! - `keys` and `note` are the `PRF^expand` derivations of ZIP 2005 over the BLAKE2b
-//!   chip, and the encodings of the fields of a note;
-//! - `tree` is the rehashed tree, outside the circuit;
-//! - `witness` lets a test replace a value that the circuit assigns.
+//! - `payment` holds the gates of membership in the rehashed tree and of the balance;
+//! - `prf_expand` is `PRF^expand` over the BLAKE2b chip, and `keys` and `note` lay out
+//!   the ZIP 2005 derivations on it and encode the fields of a note;
+//! - `tree` is the rehashed tree, outside the circuit.
 //!
 //! The pinned fixtures are under `src/circuit_data`. The fixed bases, the Sinsemilla
-//! domains and the note and key types come from the rest of the crate.
+//! domains, the note and key types, `AddChip` and `assign_free_advice` come from the
+//! rest of the crate.
 //!
-//! The chips of the Action circuit do not. The statement must not rely on discrete
-//! logarithms being hard to find, and it specifies complete addition for every curve
-//! operation. The Sinsemilla chip adds incompletely, and so does scalar multiplication
-//! for most of the scalar. `curve` builds both from the complete addition of `EccChip`,
-//! and the statement builds `NoteCommit`, `CommitIvk` and the nullifier on that. A note
-//! also enters as the preimage of its `rcm`, which is what `blake2b` and `reduction`
-//! constrain.
+//! The generic chips come from `halo2_gadgets`: BLAKE2b, the reduction of 512-bit
+//! integers to field elements, and Sinsemilla and scalar multiplication over complete
+//! addition. The Sinsemilla and ECC chips of the Action circuit do not fit. The
+//! statement must not rely on discrete logarithms being hard to find, and it specifies
+//! complete addition for every curve operation, while the Sinsemilla chip adds
+//! incompletely, and so does scalar multiplication for most of the scalar. A note also
+//! enters as the preimage of its `rcm`, which the BLAKE2b and reduction chips constrain.
+//! Those chips assign through `halo2_gadgets::utilities::rigidity`, so that the tests
+//! can replace one assigned value and check where the constraints reject it.
 //!
 //! # What the model leaves open
 //!
@@ -67,42 +71,47 @@
 use alloc::{vec, vec::Vec};
 
 use crate::{
-    constants::{
-        fixed_bases::{spend_auth_g::generator as spend_auth_generator, OrchardBaseFieldBases},
-        OrchardCommitDomains, L_ORCHARD_BASE,
-    },
+    constants::{fixed_bases::OrchardBaseFieldBases, OrchardCommitDomains, L_ORCHARD_BASE},
     keys::{Scope, SpendingKey},
     note::{commitment::NoteCommitTrapdoor, ExtractedNoteCommitment, Note, Nullifier},
     value::NoteValue,
 };
 use ff::{Field, PrimeField};
 use group::Curve;
-use halo2_gadgets::ecc::chip::FixedPoint as _;
+use halo2_gadgets::{
+    blake2b::Blake2bConfig,
+    ecc::chip::{CompleteCurveConfig, FixedPoint as _},
+    sinsemilla::{CommitDomains, HashDomains},
+    utilities::{
+        reduction::{le_words, ReductionConfig},
+        rigidity,
+    },
+};
 use halo2_proofs::{
     circuit::{AssignedCell, Layouter, SimpleFloorPlanner, Value},
-    plonk::{Circuit, ConstraintSystem, Error},
+    plonk::{Advice, Circuit, Column, ConstraintSystem, Error, Instance as InstanceColumn},
 };
 use pasta_curves::pallas::{self, Base as Fp, Scalar};
 
 use self::{
-    blake2b::HashConfig,
-    curve::CompleteCurve,
+    keys::{internal_rivk_limbs, legacy_key_limbs, spend_validating_key_x},
     note::{
-        base_bits, bind_point_encoding, point_bits, qr_preimage, POINT_BITS, PSI_WORD, RHO_WORD,
+        base_bits, bind_point_encoding, note_hash_limbs, point_bits, qr_preimage, POINT_BITS,
+        PSI_WORD, RHO_WORD,
     },
     payment::Config as PaymentConfig,
-    reduction::ReductionConfig,
     tree::{RecoveryAnchor, RecoveryPath, DEPTH, LEGACY_LEAF_DOMAIN, LEGACY_NODE_DOMAIN},
 };
+use super::gadget::{
+    add_chip::{AddChip, AddConfig},
+    assign_free_advice, AddInstruction,
+};
 
-mod blake2b;
-mod curve;
 mod keys;
 mod note;
 mod payment;
-mod reduction;
+mod prf_expand;
 mod tree;
-mod witness;
 
 #[cfg(test)]
 mod tests;
@@ -146,32 +155,63 @@ const PUBLIC_IN_ROW: usize = 0;
 const PUBLIC_OUT_ROW: usize = PUBLIC_IN_ROW + 1;
 const PUBLIC_VALUES: usize = PUBLIC_OUT_ROW + 1;
 
-/// The radix-2^64 limbs of the canonical encoding of a field element, least
-/// significant first.
-fn le_words(repr: [u8; FIELD_BYTES]) -> [u64; FIELD_WORDS] {
-    let words = repr.as_chunks::<WORD_BYTES>().0;
-    core::array::from_fn(|index| u64::from_le_bytes(words[index]))
+/// The initial point and the blinding base of an Orchard Sinsemilla commitment domain.
+fn commit_bases(domain: OrchardCommitDomains) -> (pallas::Affine, pallas::Affine) {
+    (domain.hash_domain().Q(), domain.r().generator())
 }
 
 /// Configuration of the IronwoodJoinSplit circuit.
 #[derive(Clone)]
 struct Config {
-    hashes: [HashConfig; NOTES],
+    primary: Column<InstanceColumn>,
+    advices: [Column<Advice>; sinsemilla::K],
+    hashes: [Blake2bConfig; NOTES],
     reduction: ReductionConfig,
-    curve: CompleteCurve,
+    curve: CompleteCurveConfig,
+    add_config: AddConfig,
     payment: PaymentConfig,
 }
 
 impl Config {
     fn configure(meta: &mut ConstraintSystem<Fp>) -> Self {
-        let first_hash = HashConfig::configure(meta);
+        // Instance columns used for public inputs, in the order of `PRIMARY_COLUMN`,
+        // `SIGHASH_COLUMN` and `BALANCE_COLUMN`.
+        let primary = meta.instance_column();
+        meta.enable_equality(primary);
+        // No constraint reads `SigHash`: the verifier binds it to the proof through the
+        // transcript. The PLONK-FRI key takes only columns that are queried or in the
+        // copy argument, so it is equality-enabled all the same.
+        let sighash = meta.instance_column();
+        meta.enable_equality(sighash);
+        let balance = meta.instance_column();
+
+        // The constants of every chip.
+        let constants = meta.fixed_column();
+        meta.enable_constant(constants);
+
+        // Advice columns that the curve chip, field addition and free witnesses share,
+        // as in the Action circuit. The curve chip packs a Sinsemilla symbol into one
+        // column per bit.
+        let advices = core::array::from_fn(|_| meta.advice_column());
+        for advice in advices {
+            meta.enable_equality(advice);
+        }
+
+        let first_hash = Blake2bConfig::configure(meta);
         let second_hash = first_hash.second_lane(meta);
         Self {
+            primary,
+            advices,
             hashes: [first_hash, second_hash],
             reduction: ReductionConfig::configure(meta),
-            curve: CompleteCurve::configure(meta),
-            payment: PaymentConfig::configure(meta),
+            curve: CompleteCurveConfig::configure(meta, advices),
+            add_config: AddChip::configure(meta, advices[7], advices[8], advices[6]),
+            payment: PaymentConfig::configure(meta, balance),
         }
+    }
+
+    fn add_chip(&self) -> AddChip {
+        AddChip::construct(self.add_config.clone())
     }
 }
 
@@ -219,17 +259,18 @@ fn derive_keys(
     // Spend authority. `ask`, `nk` and the external `rivk` are `PRF^expand` outputs of
     // `sk`, `ak` is the x-coordinate of `[ask] SpendAuthG`, and the internal `rivk`
     // derives from the external one with `ak` and `nk`.
-    let keys = hash.legacy_key_limbs(
+    let keys = legacy_key_limbs(
+        hash,
         randomness_hash,
         reduction,
         layouter.namespace(|| "legacy key PRFs"),
         sk,
     )?;
-    let ask = reduction.limb_bits(layouter.namespace(|| "ask bits"), &keys.ask)?;
-    let ak = curve.multiply(layouter.namespace(|| "ak"), spend_auth_generator(), &ask)?;
-    let ak = reduction.base_words(layouter.namespace(|| "canonical ak"), &ak.inner().x())?;
+    let ak = spend_validating_key_x(curve, reduction, &mut layouter, &keys.ask)?;
+    let ak = reduction.base_words(layouter.namespace(|| "canonical ak"), &ak)?;
     let nk = reduction.base_from_words(layouter.namespace(|| "nk"), &keys.nk)?;
-    let internal_rivk = randomness_hash.internal_rivk_limbs(
+    let internal_rivk = internal_rivk_limbs(
+        randomness_hash,
         reduction,
         layouter.namespace(|| "internal rivk"),
         &keys.external_rivk,
@@ -242,21 +283,14 @@ fn derive_keys(
     let ak_bits = reduction.limb_bits(layouter.namespace(|| "ak bits"), &ak)?;
     let nk_bits = reduction.limb_bits(layouter.namespace(|| "nk bits"), &keys.nk)?;
     let message = [&ak_bits[..L_ORCHARD_BASE], &nk_bits[..L_ORCHARD_BASE]].concat();
-    let domain = OrchardCommitDomains::CommitIvk;
-    let ivk_hash =
-        curve.sinsemilla_hash(layouter.namespace(|| "shared IVK hash"), &domain, &message)?;
+    let (q, r) = commit_bases(OrchardCommitDomains::CommitIvk);
+    let ivk_hash = curve.sinsemilla_hash(layouter.namespace(|| "shared IVK hash"), q, &message)?;
 
     let mut derive_ivk = |scope: &'static str, rivk: &[Cell]| {
         let mut layouter = layouter.namespace(|| scope);
         let bits = reduction.limb_bits(layouter.namespace(|| "rivk bits"), rivk)?;
         let ivk = curve
-            .blind_sinsemilla(
-                layouter.namespace(|| "CommitIvk"),
-                &domain,
-                &ivk_hash,
-                &bits,
-            )?
-            .inner()
+            .blind(layouter.namespace(|| "CommitIvk"), &ivk_hash, r, &bits)?
             .x();
         reduction.require_nonzero(layouter.namespace(|| "nonzero ivk"), &ivk)?;
         Ok::<_, Error>(ivk)
@@ -275,7 +309,7 @@ impl InputNote {
         mut layouter: impl Layouter<Fp>,
         nk: &Cell,
         ivks: &[Cell; 2],
-        hash: &HashConfig,
+        hash: &Blake2bConfig,
     ) -> Result<(Cell, Cell), Error> {
         let Config {
             reduction,
@@ -286,7 +320,8 @@ impl InputNote {
 
         // Old note commitment integrity, with `psi` and `rcm` derived from `rseed`.
         let preimage = self.note.as_ref().map(qr_preimage).transpose_array();
-        let (words, rcm) = hash.note_hash_limbs(
+        let (words, rcm) = note_hash_limbs(
+            hash,
             reduction,
             layouter.namespace(|| "ZIP 2005 note hash"),
             &preimage,
@@ -302,36 +337,41 @@ impl InputNote {
             &bits[PSI_WORD * WORD_BITS..PSI_WORD * WORD_BITS + L_ORCHARD_BASE],
         ]
         .concat();
+        let (q, r) = commit_bases(OrchardCommitDomains::NoteCommit);
         let commitment = curve.sinsemilla_commit(
             layouter.namespace(|| "legacy NoteCommit"),
-            OrchardCommitDomains::NoteCommit,
+            q,
+            r,
             &message,
             &blinder,
         )?;
 
         // Diversified address integrity, under the incoming viewing key of the scope
         // that the input selects.
-        let scope = payment.load(
+        let scope = assign_free_advice(
             layouter.namespace(|| "input key scope"),
+            config.advices[0],
             self.scope
                 .map(|scope| Fp::from(u64::from(scope == Scope::Internal))),
         )?;
-        let ivk = reduction.choose_words(
+        let [external, internal] = ivks;
+        let ivk = payment.mux(
             layouter.namespace(|| "select input ivk"),
             &scope,
-            &ivks[..1],
-            &ivks[1..],
+            external,
+            internal,
         )?;
-        let ivk_bits = base_bits(reduction, layouter.namespace(|| "ivk bits"), &ivk[0])?;
+        let ivk_bits = base_bits(reduction, layouter.namespace(|| "ivk bits"), &ivk)?;
         let g_d = self
             .note
             .as_ref()
             .map(|note| note.recipient().g_d().to_affine());
         let g_d = curve.point(
             layouter.namespace(|| "diversified base"),
-            witness::point("diversified base", g_d),
+            rigidity::point("diversified base", g_d),
         )?;
-        reduction.require_nonzero(layouter.namespace(|| "nonidentity gd"), &g_d.inner().y())?;
+        // On Pallas only the gadget's encoding of the identity has y = 0.
+        reduction.require_nonzero(layouter.namespace(|| "nonidentity gd"), &g_d.y())?;
         bind_point_encoding(
             reduction,
             layouter.namespace(|| "bind gd"),
@@ -353,16 +393,22 @@ impl InputNote {
             layouter.namespace(|| "Orchard nullifier PRF"),
             [nk.clone(), rho.clone()],
         )?;
-        let scalar = reduction.add_base(layouter.namespace(|| "nullifier scalar"), &prf, &psi)?;
+        let scalar =
+            config
+                .add_chip()
+                .add(layouter.namespace(|| "nullifier scalar"), &prf, &psi)?;
         let scalar_bits = base_bits(reduction, layouter.namespace(|| "nullifier bits"), &scalar)?;
         let mask = curve.multiply(
             layouter.namespace(|| "nullifier fixed base"),
             OrchardBaseFieldBases::NullifierK.generator(),
             &scalar_bits,
         )?;
-        let nullifier = commitment
-            .add(layouter.namespace(|| "Orchard nullifier"), &mask)?
-            .inner()
+        let nullifier = curve
+            .add(
+                layouter.namespace(|| "Orchard nullifier"),
+                &commitment,
+                &mask,
+            )?
             .x();
 
         // Merkle path validity. The circuit computes the root of the rehashed tree from
@@ -374,7 +420,7 @@ impl InputNote {
         )?;
         let mut root = payment.hash(
             layouter.namespace(|| "legacy leaf"),
-            [domain, commitment.inner().x(), rho],
+            [domain, commitment.x(), rho],
         )?;
         for level in 0..DEPTH {
             root = payment.merkle_parent(
@@ -392,7 +438,7 @@ impl InputNote {
             layouter.namespace(|| "real input membership"),
             &value,
             &root,
-            (hash.instance, ROOT_ROW),
+            (config.primary, ROOT_ROW),
         )?;
         Ok((nullifier, value))
     }
@@ -408,19 +454,21 @@ impl OutputNote {
         rho: &Cell,
     ) -> Result<(Cell, Cell), Error> {
         let Config {
-            reduction,
-            curve,
-            payment,
-            ..
+            reduction, curve, ..
         } = config;
         let g_d = curve.point(layouter.namespace(|| "output gd"), self.g_d)?;
-        reduction.require_nonzero(layouter.namespace(|| "nonidentity gd"), &g_d.inner().y())?;
+        reduction.require_nonzero(layouter.namespace(|| "nonidentity gd"), &g_d.y())?;
         let pk_d = curve.point(layouter.namespace(|| "output pkd"), self.pk_d)?;
-        let value = payment.load(
+        let value = assign_free_advice(
             layouter.namespace(|| "output value"),
+            config.advices[0],
             self.value.map(|value| Fp::from(value.inner())),
         )?;
-        let psi = payment.load(layouter.namespace(|| "output psi"), self.psi)?;
+        let psi = assign_free_advice(
+            layouter.namespace(|| "output psi"),
+            config.advices[0],
+            self.psi,
+        )?;
 
         let mut message = point_bits(reduction, layouter.namespace(|| "encode gd"), &g_d)?;
         message.extend(point_bits(
@@ -451,14 +499,15 @@ impl OutputNote {
             self.rcm.as_ref().map(|rcm| le_words(rcm.inner().to_repr())),
         )?;
         let blinder = reduction.limb_bits(layouter.namespace(|| "output blinder bits"), &rcm)?;
+        let (q, r) = commit_bases(OrchardCommitDomains::NoteCommit);
         let cmx = curve
             .sinsemilla_commit(
                 layouter.namespace(|| "output NoteCommit"),
-                OrchardCommitDomains::NoteCommit,
+                q,
+                r,
                 &message,
                 &blinder,
             )?
-            .inner()
             .x();
         Ok((cmx, value))
     }
@@ -497,7 +546,7 @@ impl Circuit<Fp> for IronwoodJoinSplit {
     ) -> Result<(), Error> {
         config.hashes[0].load_table(&mut layouter)?;
         config.curve.load(&mut layouter)?;
-        let instance = config.hashes[0].instance;
+        let instance = config.primary;
         let sk = self.sk.as_ref().map(|sk| *sk.to_bytes());
         let (nk, ivks) = derive_keys(&config, layouter.namespace(|| "shared keys"), sk)?;
 
@@ -523,14 +572,10 @@ impl Circuit<Fp> for IronwoodJoinSplit {
             outputs.push(value);
         }
 
-        config.payment.balance.enforce(
-            layouter.namespace(|| "value balance"),
-            &inputs,
-            &outputs,
-        )?;
         config
             .payment
-            .bind_digest(layouter.namespace(|| "transaction digest"))
+            .balance
+            .enforce(layouter.namespace(|| "value balance"), &inputs, &outputs)
     }
 }
 

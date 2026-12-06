@@ -18,11 +18,10 @@ use proptest::{
 use super::{
     tree::{LegacyLeaf, RecoveryPath, RecoveryTree, DEPTH},
     Fp, InputNote, Instance, IronwoodJoinSplit, OutputNote, COMMITMENT_ROW, KEY_BYTES, NOTES,
-    PRIMARY_COLUMN, ROW_LOG,
+    PRIMARY_COLUMN, ROW_LOG, SIGHASH_BYTES,
 };
 
 mod fixtures;
-mod native;
 mod rigidity;
 
 // The values of the pinned fixture. The inputs and the public value that enters the
@@ -30,6 +29,9 @@ mod rigidity;
 const FIXTURE_INPUTS: [u64; NOTES] = [9, 5];
 const FIXTURE_OUTPUTS: [u64; NOTES] = [7, 6];
 const FIXTURE_PUBLIC: [u64; 2] = [2, 3];
+/// The transaction digest of the pinned fixture. Any value will do: no constraint
+/// reads it, and the proof binds it through the transcript.
+const FIXTURE_SIGHASH: [u8; SIGHASH_BYTES] = [0x5a; SIGHASH_BYTES];
 
 /// The join-split of the pinned proof, with an input under each address scope.
 fn join_split_fixture() -> (IronwoodJoinSplit, Instance) {
@@ -112,7 +114,7 @@ fn fixture_with_values(
         anchor: tree.anchor(),
         nullifiers,
         commitments: notes_out.each_ref().map(|note| note.commitment().into()),
-        sighash: *blake3::hash(b"synthetic IronwoodJoinSplit").as_bytes(),
+        sighash: FIXTURE_SIGHASH,
         value_in: NoteValue::from_raw(public[0]),
         value_out: NoteValue::from_raw(public[1]),
     };

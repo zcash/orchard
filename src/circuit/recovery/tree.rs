@@ -27,8 +27,8 @@ const CAPACITY: u64 = 1 << DEPTH;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LegacyLeaf {
-    pub(super) cmx: ExtractedNoteCommitment,
-    pub(super) rho: Rho,
+    cmx: ExtractedNoteCommitment,
+    rho: Rho,
 }
 
 impl From<&Note> for LegacyLeaf {
@@ -46,34 +46,16 @@ impl LegacyLeaf {
     }
 }
 
+/// The root of the rehashed tree, which the join-split takes as its anchor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RecoveryAnchor {
     pub(super) root: Fp,
-    leaves: u64,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct RecoveryPath {
     pub(super) position: u32,
     pub(super) siblings: [Fp; DEPTH],
-}
-
-impl RecoveryPath {
-    pub(super) fn verifies(&self, leaf: LegacyLeaf, anchor: RecoveryAnchor) -> bool {
-        if u64::from(self.position) >= anchor.leaves {
-            return false;
-        }
-        let mut root = leaf.digest();
-        for (level, sibling) in self.siblings.into_iter().enumerate() {
-            let (left, right) = if self.position >> level & 1 == 0 {
-                (root, sibling)
-            } else {
-                (sibling, root)
-            };
-            root = parent(level, left, right);
-        }
-        root == anchor.root
-    }
 }
 
 /// Retain populated nodes so fixtures can construct Merkle paths.
@@ -114,7 +96,6 @@ impl RecoveryTree {
                 .first()
                 .copied()
                 .unwrap_or(self.empty[DEPTH]),
-            leaves: self.levels[0].len() as u64,
         }
     }
 

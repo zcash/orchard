@@ -18,10 +18,14 @@ use crate::{
     Note,
 };
 
+use halo2_gadgets::{
+    blake2b::{Blake2bConfig, Blake2bHasher, NIBBLES},
+    ecc::chip::EccPoint,
+    utilities::reduction::ReductionConfig,
+};
+
 use super::{
-    blake2b::{HashConfig, Hasher, NIBBLES, NIBBLES_PER_BYTE, PSI_DOMAIN},
-    curve::CurvePoint,
-    reduction::ReductionConfig,
+    prf_expand::{prf_expand, PSI_DOMAIN},
     Cell, Fp, Scalar, FIELD_BYTES, FIELD_WORDS, WORD_BITS, WORD_BYTES,
 };
 
@@ -41,63 +45,54 @@ pub(super) const PSI_WORD: usize = (PSI_OFFSET - NOTE_OFFSET) / WORD_BYTES;
 /// The bit length of the encoding of a point.
 pub(super) const POINT_BITS: usize = FIELD_WORDS * WORD_BITS;
 
-impl HashConfig {
-    /// Derive `psi` and the quantum-recoverable `rcm`, the blinding scalar of the
-    /// note commitment, from the preimage of `rcm`.
-    ///
-    /// Returns the encoding of the note as radix-2^64 words, in which `psi` is bound
-    /// to its derivation from `rseed` and `rho`, and the limbs of `rcm`.
-    pub(super) fn note_hash_limbs(
-        &self,
-        reduction: &ReductionConfig,
-        mut layouter: impl Layouter<Fp>,
-        preimage: &[Value<u8>; PREIMAGE_BYTES],
-    ) -> Result<(Vec<Cell>, Vec<Cell>), Error> {
-        let (digest, psi_digest, note_words) = layouter.assign_region(
-            || "ZIP 2005 BLAKE2b",
-            |mut region| {
-                let mut hasher = Hasher::new(self, &mut region)?;
-                let note = [
-                    &hasher.assign_preimage(&preimage[..DOMAIN_OFFSET])?[..],
-                    &hasher.constant_byte(ZIP2005_ORCHARD_QR_RCM_DOMAIN_SEPARATOR)[..],
-                    &hasher.assign_preimage(&preimage[NOTE_OFFSET..])?[..],
-                ]
-                .concat();
-                let domain = DOMAIN_OFFSET * NIBBLES_PER_BYTE;
-                let rho = RHO_OFFSET * NIBBLES_PER_BYTE;
-                let psi = PSI_OFFSET * NIBBLES_PER_BYTE;
-                let psi_preimage = [
-                    &note[..domain],
-                    &hasher.constant_byte(PSI_DOMAIN)[..],
-                    &note[rho..psi],
-                ]
-                .concat();
-                let psi_digest = hasher.hash(&psi_preimage)?;
-                let note_words = note[NOTE_OFFSET * NIBBLES_PER_BYTE..]
-                    .as_chunks::<NIBBLES>()
-                    .0
-                    .iter()
-                    .map(|word| hasher.pack(word))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let digest = hasher.hash(&note)?;
-                Ok((digest, psi_digest, note_words))
-            },
-        )?;
-        let derived_psi =
-            reduction.reduce::<Fp>(layouter.namespace(|| "Pallas base reduction"), &psi_digest)?;
-        layouter.assign_region(
-            || "bind psi to the committed note",
-            |mut region| {
-                for (input, derived) in note_words[PSI_WORD..].iter().zip(&derived_psi) {
-                    region.constrain_equal(input.cell(), derived.cell())?;
-                }
-                Ok(())
-            },
-        )?;
-        let rcm = reduction
-            .reduce::<Scalar>(layouter.namespace(|| "Pallas scalar reduction"), &digest)?;
-        Ok((note_words, rcm))
-    }
+/// Derive `psi` and the quantum-recoverable `rcm`, the blinding scalar of the note
+/// commitment, from the preimage of `rcm`.
+///
+/// Returns the encoding of the note as radix-2^64 words, in which `psi` is bound to
+/// its derivation from `rseed` and `rho`, and the limbs of `rcm`.
+pub(super) fn note_hash_limbs(
+    hash: &Blake2bConfig,
+    reduction: &ReductionConfig,
+    mut layouter: impl Layouter<Fp>,
+    preimage: &[Value<u8>; PREIMAGE_BYTES],
+) -> Result<(Vec<Cell>, Vec<Cell>), Error> {
+    let (digest, psi_digest, note_words) = layouter.assign_region(
+        || "ZIP 2005 BLAKE2b",
+        |mut region| {
+            let mut hasher = Blake2bHasher::new(hash, &mut region)?;
+            let rseed = hasher.assign_preimage(&preimage[..DOMAIN_OFFSET])?;
+            let note = hasher.assign_preimage(&preimage[NOTE_OFFSET..])?;
+            let rho = &note[RHO_WORD * NIBBLES..PSI_WORD * NIBBLES];
+            let psi_digest = prf_expand(&mut hasher, &rseed, PSI_DOMAIN, &[rho])?;
+            let note_words = note
+                .as_chunks::<NIBBLES>()
+                .0
+                .iter()
+                .map(|word| hasher.pack(word))
+                .collect::<Result<Vec<_>, _>>()?;
+            let digest = prf_expand(
+                &mut hasher,
+                &rseed,
+                ZIP2005_ORCHARD_QR_RCM_DOMAIN_SEPARATOR,
+                &[&note],
+            )?;
+            Ok((digest, psi_digest, note_words))
+        },
+    )?;
+    let derived_psi =
+        reduction.reduce::<Fp>(layouter.namespace(|| "Pallas base reduction"), &psi_digest)?;
+    layouter.assign_region(
+        || "bind psi to the committed note",
+        |mut region| {
+            for (input, derived) in note_words[PSI_WORD..].iter().zip(&derived_psi) {
+                region.constrain_equal(input.cell(), derived.cell())?;
+            }
+            Ok(())
+        },
+    )?;
+    let rcm =
+        reduction.reduce::<Scalar>(layouter.namespace(|| "Pallas scalar reduction"), &digest)?;
+    Ok((note_words, rcm))
 }
 
 /// The preimage of the `rcm` of a note, which [`RandomSeed::rcm_v3`] hashes.
@@ -133,14 +128,10 @@ pub(super) fn base_bits(
 pub(super) fn point_bits(
     reduction: &ReductionConfig,
     mut layouter: impl Layouter<Fp>,
-    point: &CurvePoint,
+    point: &EccPoint,
 ) -> Result<Vec<Cell>, Error> {
-    let mut bits = base_bits(
-        reduction,
-        layouter.namespace(|| "x bits"),
-        &point.inner().x(),
-    )?;
-    let y = reduction.base_words(layouter.namespace(|| "canonical y"), &point.inner().y())?;
+    let mut bits = base_bits(reduction, layouter.namespace(|| "x bits"), &point.x())?;
+    let y = reduction.base_words(layouter.namespace(|| "canonical y"), &point.y())?;
     let y = reduction.limb_bits(layouter.namespace(|| "y parity"), &y[..1])?;
     bits.push(y[0].clone());
     Ok(bits)
@@ -150,7 +141,7 @@ pub(super) fn point_bits(
 pub(super) fn bind_point_encoding(
     reduction: &ReductionConfig,
     mut layouter: impl Layouter<Fp>,
-    point: &CurvePoint,
+    point: &EccPoint,
     encoded: &[Cell],
 ) -> Result<(), Error> {
     let expected = point_bits(reduction, layouter.namespace(|| "point bits"), point)?;
@@ -171,16 +162,16 @@ mod tests {
     use halo2_proofs::{
         circuit::SimpleFloorPlanner,
         dev::MockProver,
-        plonk::{Circuit, ConstraintSystem},
+        plonk::{Circuit, Column, ConstraintSystem, Instance},
     };
     use proptest::prelude::*;
 
-    use super::super::le_words;
     use super::*;
     use crate::{
         builder::testing::arb_spendable_note, note::PRF_EXPAND_PERSONALIZATION, spec::to_scalar,
         value::NoteValue, NoteVersion,
     };
+    use halo2_gadgets::utilities::reduction::le_words;
 
     /// The note hash on its own, with the limbs of `rcm` as its public inputs.
     struct QrRcmHash {
@@ -188,7 +179,7 @@ mod tests {
     }
 
     impl Circuit<Fp> for QrRcmHash {
-        type Config = (HashConfig, ReductionConfig);
+        type Config = (Blake2bConfig, ReductionConfig, Column<Instance>);
         type FloorPlanner = SimpleFloorPlanner;
 
         fn without_witnesses(&self) -> Self {
@@ -198,25 +189,31 @@ mod tests {
         }
 
         fn configure(meta: &mut ConstraintSystem<Fp>) -> Self::Config {
+            let instance = meta.instance_column();
+            meta.enable_equality(instance);
+            let constants = meta.fixed_column();
+            meta.enable_constant(constants);
             (
-                HashConfig::configure(meta),
+                Blake2bConfig::configure(meta),
                 ReductionConfig::configure(meta),
+                instance,
             )
         }
 
         fn synthesize(
             &self,
-            (config, reduction): Self::Config,
+            (hash, reduction, instance): Self::Config,
             mut layouter: impl Layouter<Fp>,
         ) -> Result<(), Error> {
-            config.load_table(&mut layouter)?;
-            let (_, rcm) = config.note_hash_limbs(
+            hash.load_table(&mut layouter)?;
+            let (_, rcm) = note_hash_limbs(
+                &hash,
                 &reduction,
                 layouter.namespace(|| "QR note hash"),
                 &self.preimage,
             )?;
             for (index, word) in rcm.iter().enumerate() {
-                layouter.constrain_instance(word.cell(), config.instance, index)?;
+                layouter.constrain_instance(word.cell(), instance, index)?;
             }
             Ok(())
         }

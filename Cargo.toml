@@ -75,11 +75,9 @@ memuse = { version = "0.2.2", default-features = false }
 proptest = { version = "1", optional = true }
 
 [dev-dependencies]
-blake3 = "1.8"
 criterion = "0.5"
 halo2_gadgets = { version = "0.6", features = ["test-dependencies"] }
 hex = "0.4"
-num-bigint = "0.4"
 proptest = "1"
 rand = { version = "0.10", features = ["chacha", "std", "std_rng", "sys_rng", "thread_rng"] }
 sinsemilla = { version = "0.2", features = ["test-dependencies"] }
@@ -132,8 +130,9 @@ debug = true
 [profile.bench]
 debug = true
 
-# The `recovery-circuit` tests use the PLONK-FRI backend from Halo 2 PR #1016.
+# The `recovery-circuit` tests use the PLONK-FRI backend from Halo 2 PR #1016, and the
+# recovery gadgets from Halo 2 PR #1019 stacked on it.
 [patch.crates-io]
-halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "fc3af8ded9b326eb9e4d1c55430e623de9628793" }
-halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "fc3af8ded9b326eb9e4d1c55430e623de9628793" }
-halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "fc3af8ded9b326eb9e4d1c55430e623de9628793" }
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "6b51469bd933db2e335e8bde00c3a52867abbe9c" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "6b51469bd933db2e335e8bde00c3a52867abbe9c" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "6b51469bd933db2e335e8bde00c3a52867abbe9c" }

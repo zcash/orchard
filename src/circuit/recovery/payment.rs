@@ -12,6 +12,7 @@ use halo2_gadgets::{
     utilities::{
         cond_swap::{CondSwapChip, CondSwapConfig, CondSwapInstructions},
         decompose_running_sum::RunningSumConfig,
+        rigidity::Witness,
     },
 };
 use halo2_proofs::{
@@ -20,7 +21,7 @@ use halo2_proofs::{
     poly::Rotation,
 };
 
-use super::{witness::Witness, Cell, Fp, PUBLIC_IN_ROW, PUBLIC_OUT_ROW, SIGHASH_WORDS};
+use super::{Cell, Fp, PUBLIC_IN_ROW, PUBLIC_OUT_ROW};
 
 const WIDTH: usize = 3;
 const RATE: usize = 2;
@@ -28,7 +29,6 @@ const RATE: usize = 2;
 #[derive(Clone)]
 pub(super) struct Config {
     witness: Column<Advice>,
-    public: Column<Instance>,
     poseidon: Pow5Config<Fp, WIDTH, RATE>,
     swap: CondSwapConfig,
     membership: Selector,
@@ -36,17 +36,19 @@ pub(super) struct Config {
 }
 
 impl Config {
-    pub(super) fn configure(meta: &mut ConstraintSystem<Fp>) -> Self {
+    /// Configures the chips, with the balance reading the public values from the
+    /// instance column `balance`.
+    pub(super) fn configure(meta: &mut ConstraintSystem<Fp>, balance: Column<Instance>) -> Self {
         let witness = meta.advice_column();
-        let public = meta.instance_column();
         meta.enable_equality(witness);
-        meta.enable_equality(public);
         let state = core::array::from_fn(|_| meta.advice_column());
         let partial_sbox = meta.advice_column();
         let rc_a = core::array::from_fn(|_| meta.fixed_column());
         let rc_b = core::array::from_fn(|_| meta.fixed_column());
         let poseidon = Pow5Chip::configure::<P128Pow5T3>(meta, state, partial_sbox, rc_a, rc_b);
-        let swap_columns = core::array::from_fn(|_| meta.advice_column());
+        let swap_columns: [Column<Advice>; 5] = core::array::from_fn(|_| meta.advice_column());
+        // `CondSwapChip` copies `a` in itself. A Merkle step copies out the swapped
+        // pair, and `mux` copies in `b` and the swap bit as well.
         for column in swap_columns.iter().skip(1).copied() {
             meta.enable_equality(column);
         }
@@ -59,37 +61,14 @@ impl Config {
             let anchor = meta.query_advice(witness, Rotation(2));
             [q * value * (root - anchor)]
         });
-        let balance = BalanceConfig::configure(meta);
+        let balance = BalanceConfig::configure(meta, balance);
         Self {
             witness,
-            public,
             poseidon,
             swap,
             membership,
             balance,
         }
-    }
-
-    pub(super) fn bind_digest(&self, mut layouter: impl Layouter<Fp>) -> Result<(), Error> {
-        // No arithmetic constraint reads the digest, so the relation alone
-        // accepts any value, as `MockProver` shows. The verifier hashes every
-        // public input into the proof transcript. Chosen-message
-        // signature-of-knowledge security is a separate proof obligation.
-        layouter.assign_region(
-            || "transaction digest",
-            |mut region| {
-                for row in 0..SIGHASH_WORDS {
-                    region.assign_advice_from_instance(
-                        || "transaction digest word",
-                        self.public,
-                        row,
-                        self.witness,
-                        row,
-                    )?;
-                }
-                Ok(())
-            },
-        )
     }
 
     pub(super) fn hash<const N: usize>(
@@ -118,14 +97,19 @@ impl Config {
         )
     }
 
-    pub(super) fn load(
+    /// Select `left` when the bit `choice` is clear and `right` when it is set.
+    pub(super) fn mux(
         &self,
         mut layouter: impl Layouter<Fp>,
-        value: Value<Fp>,
+        choice: &Cell,
+        left: &Cell,
+        right: &Cell,
     ) -> Result<Cell, Error> {
-        layouter.assign_region(
-            || "note witness",
-            |mut region| region.witness(|| "note witness", self.witness, 0, || value),
+        CondSwapChip::construct(self.swap.clone()).mux(
+            &mut layouter,
+            choice.clone(),
+            left.clone(),
+            right.clone(),
         )
     }
 
@@ -191,17 +175,16 @@ pub(super) struct BalanceConfig {
 }
 
 impl BalanceConfig {
-    pub(super) fn configure(meta: &mut ConstraintSystem<Fp>) -> Self {
+    /// Configures the balance of the public values in the instance column `balance`.
+    /// It assigns its zeros through the constant column that the caller enables.
+    pub(super) fn configure(meta: &mut ConstraintSystem<Fp>, balance: Column<Instance>) -> Self {
         let input = meta.advice_column();
         let output = meta.advice_column();
         let sum = meta.advice_column();
-        let balance = meta.instance_column();
         for column in [input, output, sum] {
             meta.enable_equality(column);
         }
         meta.enable_equality(balance);
-        let constants = meta.fixed_column();
-        meta.enable_constant(constants);
 
         let step = meta.selector();
         meta.create_gate("join-split balance", |meta| {
@@ -353,7 +336,10 @@ mod tests {
         }
 
         fn configure(meta: &mut ConstraintSystem<Fp>) -> Self::Config {
-            BalanceConfig::configure(meta)
+            let constants = meta.fixed_column();
+            meta.enable_constant(constants);
+            let balance = meta.instance_column();
+            BalanceConfig::configure(meta, balance)
         }
 
         fn synthesize(
