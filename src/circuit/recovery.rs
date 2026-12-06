@@ -12,10 +12,11 @@
 //!   the fields of the note, recomputes the note commitment and the nullifier, and
 //!   checks the path of the note in the rehashed commitment tree to the public anchor
 //!   unless the note has no value ([`InputNote::open`]);
-//! - for each output, commits to an Ironwood note that takes the nullifier of the input
-//!   at the same index as its `rho` ([`OutputNote::commit`]);
-//! - balances the values of the notes against the public values that enter and leave
-//!   the pool, over the integers.
+//! - for each output, derives `psi` and `rcm` from its `rseed` and note fields and
+//!   commits to the resulting Ironwood note. Its `rho` is the nullifier of the input
+//!   at the same index ([`OutputNote::commit`]);
+//! - exposes the signed sum of input note values minus output note values, over
+//!   the integers.
 //!
 //! # Relation to the Action circuit
 //!
@@ -49,8 +50,6 @@
 //!
 //! - It covers the keys that derive `rivk` from `sk`. The `qsk` branch of ZIP 2005 is
 //!   not constrained.
-//! - It witnesses `psi` and `rcm` of each output. A deployment also has to bind their
-//!   ZIP 2005 derivations to the fields of the output.
 //! - ZIP 2005 leaves the hash of the rehashed tree open. Poseidon stands in for it
 //!   (`tree`).
 //! - No constraint reads `SigHash`. The proof binds it through the transcript alone.
@@ -73,8 +72,8 @@ use alloc::{vec, vec::Vec};
 use crate::{
     constants::{fixed_bases::OrchardBaseFieldBases, OrchardCommitDomains, L_ORCHARD_BASE},
     keys::{Scope, SpendingKey},
-    note::{commitment::NoteCommitTrapdoor, ExtractedNoteCommitment, Note, Nullifier},
-    value::NoteValue,
+    note::{ExtractedNoteCommitment, Note, Nullifier, RandomSeed, Rho},
+    value::{NoteValue, ValueSum},
 };
 use ff::{Field, PrimeField};
 use group::Curve;
@@ -82,10 +81,7 @@ use halo2_gadgets::{
     blake2b::Blake2bConfig,
     ecc::chip::{CompleteCurveConfig, FixedPoint as _},
     sinsemilla::{CommitDomains, HashDomains},
-    utilities::{
-        reduction::{le_words, ReductionConfig},
-        rigidity,
-    },
+    utilities::{reduction::ReductionConfig, rigidity},
 };
 use halo2_proofs::{
     circuit::{AssignedCell, Layouter, SimpleFloorPlanner, Value},
@@ -96,8 +92,8 @@ use pasta_curves::pallas::{self, Base as Fp, Scalar};
 use self::{
     keys::{internal_rivk_limbs, legacy_key_limbs, spend_validating_key_x},
     note::{
-        base_bits, bind_point_encoding, note_hash_limbs, point_bits, qr_preimage, POINT_BITS,
-        PSI_WORD, RHO_WORD,
+        base_bits, bind_point_encoding, note_commit, note_hash_limbs, qr_preimage,
+        qr_preimage_from_parts, POINT_BITS, PSI_WORD, RHO_WORD, VALUE_WORD,
     },
     payment::Config as PaymentConfig,
     tree::{RecoveryAnchor, RecoveryPath, DEPTH, LEGACY_LEAF_DOMAIN, LEGACY_NODE_DOMAIN},
@@ -128,7 +124,7 @@ const WORD_BITS: usize = u64::BITS as usize;
 const NOTES: usize = 2;
 /// The byte length of an Orchard spending key.
 const KEY_BYTES: usize = 32;
-/// Circuit domain size for the two-lane BLAKE2b layout.
+/// Circuit domain size for the BLAKE2b layout with one lane per note.
 const ROW_LOG: u32 = 16;
 
 // The public inputs, by instance column and row. `Config::configure` creates the
@@ -149,11 +145,9 @@ const SIGHASH_BYTES: usize = 32;
 const SIGHASH_WORD_BYTES: usize = size_of::<u128>();
 const SIGHASH_WORDS: usize = SIGHASH_BYTES / SIGHASH_WORD_BYTES;
 
-/// The column of the public values that enter and leave the pool.
+/// The column and row of the signed net value leaving the pool.
 const BALANCE_COLUMN: usize = 2;
-const PUBLIC_IN_ROW: usize = 0;
-const PUBLIC_OUT_ROW: usize = PUBLIC_IN_ROW + 1;
-const PUBLIC_VALUES: usize = PUBLIC_OUT_ROW + 1;
+const BALANCE_ROW: usize = 0;
 
 /// The initial point and the blinding base of an Orchard Sinsemilla commitment domain.
 fn commit_bases(domain: OrchardCommitDomains) -> (pallas::Affine, pallas::Affine) {
@@ -165,7 +159,8 @@ fn commit_bases(domain: OrchardCommitDomains) -> (pallas::Affine, pallas::Affine
 struct Config {
     primary: Column<InstanceColumn>,
     advices: [Column<Advice>; sinsemilla::K],
-    hashes: [Blake2bConfig; NOTES],
+    input_hashes: [Blake2bConfig; NOTES],
+    output_hashes: [Blake2bConfig; NOTES],
     reduction: ReductionConfig,
     curve: CompleteCurveConfig,
     add_config: AddConfig,
@@ -199,10 +194,14 @@ impl Config {
 
         let first_hash = Blake2bConfig::configure(meta);
         let second_hash = first_hash.second_lane(meta);
+        // The input lanes also run the shared key derivations. Each output
+        // has its own lane for the three additional BLAKE2b compressions.
+        let output_hashes = core::array::from_fn(|_| first_hash.second_lane(meta));
         Self {
             primary,
             advices,
-            hashes: [first_hash, second_hash],
+            input_hashes: [first_hash, second_hash],
+            output_hashes,
             reduction: ReductionConfig::configure(meta),
             curve: CompleteCurveConfig::configure(meta, advices),
             add_config: AddChip::configure(meta, advices[7], advices[8], advices[6]),
@@ -230,8 +229,7 @@ struct OutputNote {
     g_d: Value<pallas::Affine>,
     pk_d: Value<pallas::Affine>,
     value: Value<NoteValue>,
-    psi: Value<Fp>,
-    rcm: Value<NoteCommitTrapdoor>,
+    rseed: Value<RandomSeed>,
 }
 
 /// The IronwoodJoinSplit circuit, with its private inputs.
@@ -250,7 +248,7 @@ fn derive_keys(
     sk: Value<[u8; KEY_BYTES]>,
 ) -> Result<(Cell, [Cell; 2]), Error> {
     let Config {
-        hashes: [hash, randomness_hash],
+        input_hashes: [hash, randomness_hash],
         reduction,
         curve,
         ..
@@ -328,22 +326,12 @@ impl InputNote {
         )?;
         let rho_words = &words[RHO_WORD..PSI_WORD];
         reduction.require_base_words(layouter.namespace(|| "canonical rho"), rho_words)?;
-        let bits = reduction.limb_bits(layouter.namespace(|| "encoded V3 note"), &words)?;
-        let blinder = reduction.limb_bits(layouter.namespace(|| "derived blinder bits"), &rcm)?;
-        // The PRF absorbs the full canonical encodings of rho and psi.
-        // Sinsemilla absorbs only the low 255 bits of the same cells.
-        let message = [
-            &bits[..RHO_WORD * WORD_BITS + L_ORCHARD_BASE],
-            &bits[PSI_WORD * WORD_BITS..PSI_WORD * WORD_BITS + L_ORCHARD_BASE],
-        ]
-        .concat();
-        let (q, r) = commit_bases(OrchardCommitDomains::NoteCommit);
-        let commitment = curve.sinsemilla_commit(
-            layouter.namespace(|| "legacy NoteCommit"),
-            q,
-            r,
-            &message,
-            &blinder,
+        let (commitment, bits) = note_commit(
+            curve,
+            reduction,
+            layouter.namespace(|| "legacy note commitment"),
+            &words,
+            &rcm,
         )?;
 
         // Diversified address integrity, under the incoming viewing key of the scope
@@ -433,7 +421,7 @@ impl InputNote {
                     .map(|path| (path.position >> level) & 1 == 1),
             )?;
         }
-        let value = words[RHO_WORD - 1].clone();
+        let value = words[VALUE_WORD].clone();
         payment.require_membership(
             layouter.namespace(|| "real input membership"),
             &value,
@@ -452,64 +440,61 @@ impl OutputNote {
         config: &Config,
         mut layouter: impl Layouter<Fp>,
         rho: &Cell,
+        hash: &Blake2bConfig,
     ) -> Result<(Cell, Cell), Error> {
         let Config {
             reduction, curve, ..
         } = config;
+
+        let address = self.g_d.zip(self.pk_d);
+        let randomness = self.rseed.as_ref().zip(rho.value());
+        let preimage = address
+            .zip(self.value)
+            .zip(randomness)
+            .map(|(((g_d, pk_d), value), (rseed, rho))| {
+                let rho = Rho::from_nf_old(Nullifier::from_inner(*rho));
+                qr_preimage_from_parts(rseed, g_d, pk_d, value, rho)
+            })
+            .transpose_array();
+        let (words, rcm) = note_hash_limbs(
+            hash,
+            reduction,
+            layouter.namespace(|| "ZIP 2005 output note hash"),
+            &preimage,
+        )?;
+
+        // Bind the canonical rho absorbed by both PRFs to the corresponding input nullifier.
+        let rho_words = &words[RHO_WORD..PSI_WORD];
+        reduction.require_base_words(layouter.namespace(|| "canonical output rho"), rho_words)?;
+        let note_rho = reduction.base_from_words(layouter.namespace(|| "output rho"), rho_words)?;
+        layouter.assign_region(
+            || "bind output rho to input nullifier",
+            |mut region| region.constrain_equal(note_rho.cell(), rho.cell()),
+        )?;
+
+        let (commitment, bits) = note_commit(
+            curve,
+            reduction,
+            layouter.namespace(|| "output note commitment"),
+            &words,
+            &rcm,
+        )?;
         let g_d = curve.point(layouter.namespace(|| "output gd"), self.g_d)?;
         reduction.require_nonzero(layouter.namespace(|| "nonidentity gd"), &g_d.y())?;
+        bind_point_encoding(
+            reduction,
+            layouter.namespace(|| "bind output gd"),
+            &g_d,
+            &bits[..POINT_BITS],
+        )?;
         let pk_d = curve.point(layouter.namespace(|| "output pkd"), self.pk_d)?;
-        let value = assign_free_advice(
-            layouter.namespace(|| "output value"),
-            config.advices[0],
-            self.value.map(|value| Fp::from(value.inner())),
-        )?;
-        let psi = assign_free_advice(
-            layouter.namespace(|| "output psi"),
-            config.advices[0],
-            self.psi,
-        )?;
-
-        let mut message = point_bits(reduction, layouter.namespace(|| "encode gd"), &g_d)?;
-        message.extend(point_bits(
+        bind_point_encoding(
             reduction,
-            layouter.namespace(|| "encode pkd"),
+            layouter.namespace(|| "bind output pkd"),
             &pk_d,
-        )?);
-        message.extend(reduction.limb_bits(
-            layouter.namespace(|| "encode output value"),
-            core::slice::from_ref(&value),
-        )?);
-        message.extend(base_bits(
-            reduction,
-            layouter.namespace(|| "encode output rho"),
-            rho,
-        )?);
-        message.extend(base_bits(
-            reduction,
-            layouter.namespace(|| "encode output psi"),
-            &psi,
-        )?);
-
-        // The model witnesses psi and rcm. Post-break deployment also
-        // requires their V3 derivations to be bound to the output fields.
-        let rcm = reduction.witness_words::<FIELD_WORDS>(
-            &mut layouter,
-            "output blinder limb",
-            self.rcm.as_ref().map(|rcm| le_words(rcm.inner().to_repr())),
+            &bits[POINT_BITS..2 * POINT_BITS],
         )?;
-        let blinder = reduction.limb_bits(layouter.namespace(|| "output blinder bits"), &rcm)?;
-        let (q, r) = commit_bases(OrchardCommitDomains::NoteCommit);
-        let cmx = curve
-            .sinsemilla_commit(
-                layouter.namespace(|| "output NoteCommit"),
-                q,
-                r,
-                &message,
-                &blinder,
-            )?
-            .x();
-        Ok((cmx, value))
+        Ok((commitment.x(), words[VALUE_WORD].clone()))
     }
 }
 
@@ -529,8 +514,7 @@ impl Circuit<Fp> for IronwoodJoinSplit {
                 g_d: Value::unknown(),
                 pk_d: Value::unknown(),
                 value: Value::unknown(),
-                psi: Value::unknown(),
-                rcm: Value::unknown(),
+                rseed: Value::unknown(),
             }),
         }
     }
@@ -544,7 +528,7 @@ impl Circuit<Fp> for IronwoodJoinSplit {
         config: Self::Config,
         mut layouter: impl Layouter<Fp>,
     ) -> Result<(), Error> {
-        config.hashes[0].load_table(&mut layouter)?;
+        config.input_hashes[0].load_table(&mut layouter)?;
         config.curve.load(&mut layouter)?;
         let instance = config.primary;
         let sk = self.sk.as_ref().map(|sk| *sk.to_bytes());
@@ -558,7 +542,7 @@ impl Circuit<Fp> for IronwoodJoinSplit {
                 layouter.namespace(|| format!("input {index}")),
                 &nk,
                 &ivks,
-                &config.hashes[index],
+                &config.input_hashes[index],
             )?;
             layouter.constrain_instance(nullifier.cell(), instance, NULLIFIER_ROW + index)?;
             inputs.push(value);
@@ -567,6 +551,7 @@ impl Circuit<Fp> for IronwoodJoinSplit {
                 &config,
                 layouter.namespace(|| format!("output {index}")),
                 &nullifier,
+                &config.output_hashes[index],
             )?;
             layouter.constrain_instance(commitment.cell(), instance, COMMITMENT_ROW + index)?;
             outputs.push(value);
@@ -589,10 +574,8 @@ struct Instance {
     commitments: [ExtractedNoteCommitment; NOTES],
     /// The transaction digest that the proof is made over.
     sighash: [u8; SIGHASH_BYTES],
-    /// The public value that enters the pool.
-    value_in: NoteValue,
-    /// The public value that leaves the pool.
-    value_out: NoteValue,
+    /// The signed net value leaving the pool.
+    value_balance: ValueSum,
 }
 
 impl Instance {
@@ -611,14 +594,20 @@ impl Instance {
             .map(|word| Fp::from_u128(u128::from_le_bytes(*word)))
             .collect();
 
-        let mut values = vec![Fp::ZERO; PUBLIC_VALUES];
-        values[PUBLIC_IN_ROW] = Fp::from(self.value_in.inner());
-        values[PUBLIC_OUT_ROW] = Fp::from(self.value_out.inner());
-
         let mut instance = vec![Vec::new(); INSTANCE_COLUMNS];
         instance[PRIMARY_COLUMN] = primary;
         instance[SIGHASH_COLUMN] = sighash;
-        instance[BALANCE_COLUMN] = values;
+        instance[BALANCE_COLUMN] = vec![encode_balance(self.value_balance)];
         instance
+    }
+}
+
+/// Encode the signed public balance as a Pallas field element.
+fn encode_balance(balance: ValueSum) -> Fp {
+    let balance = i64::try_from(balance).expect("recovery balance must fit in i64");
+    if balance < 0 {
+        -Fp::from(balance.unsigned_abs())
+    } else {
+        Fp::from(balance as u64)
     }
 }

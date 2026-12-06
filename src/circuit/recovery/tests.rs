@@ -4,7 +4,7 @@ use crate::{
     builder::testing::arb_spendable_note,
     keys::{FullViewingKey, Scope, SpendingKey},
     note::{RandomSeed, Rho},
-    value::NoteValue,
+    value::{NoteValue, ValueSum},
     Note, NoteVersion,
 };
 use ff::Field;
@@ -24,26 +24,30 @@ use super::{
 mod fixtures;
 mod rigidity;
 
-// The values of the pinned fixture. The inputs and the public value that enters the
-// pool sum to the outputs and the public value that leaves it.
+// The values of the pinned fixture. The inputs exceed the outputs by the
+// signed public balance.
 const FIXTURE_INPUTS: [u64; NOTES] = [9, 5];
 const FIXTURE_OUTPUTS: [u64; NOTES] = [7, 6];
-const FIXTURE_PUBLIC: [u64; 2] = [2, 3];
+const FIXTURE_BALANCE: i64 = 1;
 /// The transaction digest of the pinned fixture. Any value will do: no constraint
 /// reads it, and the proof binds it through the transcript.
 const FIXTURE_SIGHASH: [u8; SIGHASH_BYTES] = [0x5a; SIGHASH_BYTES];
 
 /// The join-split of the pinned proof, with an input under each address scope.
 fn join_split_fixture() -> (IronwoodJoinSplit, Instance) {
-    fixture_with_values(FIXTURE_INPUTS, FIXTURE_OUTPUTS, FIXTURE_PUBLIC)
+    fixture_with_values(
+        FIXTURE_INPUTS,
+        FIXTURE_OUTPUTS,
+        ValueSum::from_raw(FIXTURE_BALANCE),
+    )
 }
 
-/// A join-split of notes with the given values, under one spending key, and the
-/// public values that enter and leave the pool.
+/// A join-split with the given note values and signed public balance under one
+/// spending key.
 fn fixture_with_values(
     inputs: [u64; NOTES],
     outputs: [u64; NOTES],
-    public: [u64; 2],
+    value_balance: ValueSum,
 ) -> (IronwoodJoinSplit, Instance) {
     let mut runner = TestRunner::deterministic();
     let base = |runner: &mut TestRunner, amount| {
@@ -106,8 +110,7 @@ fn fixture_with_values(
             g_d: Value::known(g_d.to_affine()),
             pk_d: Value::known(pk_d.to_affine()),
             value: Value::known(note.value()),
-            psi: Value::known(note.psi()),
-            rcm: Value::known(note.rcm()),
+            rseed: Value::known(*note.rseed()),
         }
     });
     let instance = Instance {
@@ -115,8 +118,7 @@ fn fixture_with_values(
         nullifiers,
         commitments: notes_out.each_ref().map(|note| note.commitment().into()),
         sighash: FIXTURE_SIGHASH,
-        value_in: NoteValue::from_raw(public[0]),
-        value_out: NoteValue::from_raw(public[1]),
+        value_balance,
     };
     let circuit = IronwoodJoinSplit {
         sk: Value::known(sk),
@@ -137,7 +139,7 @@ fn joinsplits_inputs_from_both_address_scopes() {
 
 #[test]
 fn zero_value_input_can_omit_membership() {
-    let (circuit, instance) = fixture_with_values([9, 0], [6, 3], [0, 0]);
+    let (circuit, instance) = fixture_with_values([9, 0], [6, 3], ValueSum::zero());
     let instances = instance.to_halo2_instance();
     MockProver::run(ROW_LOG, &circuit, instances)
         .unwrap()
@@ -188,4 +190,37 @@ fn rejects_an_incorrect_output_commitment() {
         .unwrap()
         .verify()
         .is_err());
+}
+
+#[test]
+fn rejects_an_output_seed_that_does_not_match_its_commitment() {
+    for index in 0..NOTES {
+        let (mut circuit, instance) = join_split_fixture();
+        circuit.outputs[index].rseed = circuit.outputs[(index + 1) % NOTES].rseed;
+        assert!(
+            MockProver::run(ROW_LOG, &circuit, instance.to_halo2_instance())
+                .unwrap()
+                .verify()
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn rejects_an_output_value_that_does_not_match_its_commitment() {
+    const VALUE_INCREASE: u64 = 1;
+    for index in 0..NOTES {
+        let (mut circuit, mut instance) = join_split_fixture();
+        circuit.outputs[index].value =
+            Value::known(NoteValue::from_raw(FIXTURE_OUTPUTS[index] + VALUE_INCREASE));
+        // Keep the public balance consistent with the changed value, so only
+        // the fixed output commitment can reject it.
+        instance.value_balance = ValueSum::from_raw(FIXTURE_BALANCE - VALUE_INCREASE as i64);
+        assert!(
+            MockProver::run(ROW_LOG, &circuit, instance.to_halo2_instance())
+                .unwrap()
+                .verify()
+                .is_err()
+        );
+    }
 }

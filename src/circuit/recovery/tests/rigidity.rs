@@ -36,10 +36,13 @@ use std::{
     },
 };
 
-use super::super::{Fp, IronwoodJoinSplit, ROW_LOG};
+use super::super::{note::VALUE_WORD, Fp, IronwoodJoinSplit, FIELD_BYTES, NOTES, ROW_LOG};
 use super::join_split_fixture;
 use ff::{Field, PrimeField};
-use halo2_gadgets::utilities::rigidity::{self as witness, Lie, Witness};
+use halo2_gadgets::{
+    blake2b::{NIBBLES, NIBBLES_PER_BYTE},
+    utilities::rigidity::{self as witness, Lie, Witness},
+};
 use halo2_proofs::{
     circuit::{Layouter, SimpleFloorPlanner, Value},
     dev::{
@@ -57,6 +60,15 @@ use halo2_proofs::{
 
 /// The region in which `halo2_gadgets` assigns its complete addition.
 const ADDITION_REGION: &str = "complete point addition";
+/// The hash region used for each of the two inputs and two outputs.
+const NOTE_HASH_REGION: &str = "ZIP 2005 BLAKE2b";
+/// Blake2bHasher assigns its constant nibbles before the preimage.
+const PREIMAGE_START: usize = NIBBLES;
+/// The output's seed is a free private source for both PRFs.
+const OUTPUT_SEED_END: usize = PREIMAGE_START + FIELD_BYTES * NIBBLES_PER_BYTE;
+/// The output's value follows its seed and two encoded points in the hash region.
+const OUTPUT_VALUE_START: usize = OUTPUT_SEED_END + VALUE_WORD * NIBBLES;
+const OUTPUT_VALUE_END: usize = OUTPUT_VALUE_START + NIBBLES;
 
 /// A substitution of one advice cell.
 type Edit = (usize, usize, Fp);
@@ -381,6 +393,8 @@ struct Honest {
     region: Vec<Vec<u32>>,
     /// The first row on which each region assigned advice.
     start: Vec<usize>,
+    /// Names of the regions in synthesis order.
+    names: Vec<String>,
 }
 
 impl Honest {
@@ -388,25 +402,29 @@ impl Honest {
         let relation = Relation::new(fixture);
         let mut region = vec![vec![0; relation.rows]; relation.advice.len()];
         let mut start = Vec::new();
-        for (index, _, column, row) in fixture.assigned_advice_by_region() {
+        let mut names = Vec::new();
+        for (index, name, column, row) in fixture.assigned_advice_by_region() {
             region[column][row] = index as u32 + 1;
             if start.len() <= index {
                 start.resize(index + 1, usize::MAX);
+                names.resize(index + 1, String::new());
             }
             start[index] = start[index].min(row);
+            names[index] = name.into();
         }
         Self {
             relation,
             region,
             start,
+            names,
         }
     }
 
     /// Where the relation rejects the advice columns of a synthesis that
-    /// told the lie, and whether a lookup confines the lied cell to its
-    /// table. A lie stays in the range of its cell, so only the second says
-    /// that the cell has a range check.
-    fn rejection(&self, advice: &[Vec<Fp>], lie: Lie) -> (Rejection, bool) {
+    /// told the lie, whether a lookup confines the lied cell to its table,
+    /// and the first changed region. A lie stays in the range of its cell,
+    /// so only the second says that the cell has a range check.
+    fn rejection(&self, advice: &[Vec<Fp>], lie: Lie) -> (Rejection, bool, usize) {
         let honest = &self.relation.advice;
         let changed = || {
             self.region
@@ -465,7 +483,7 @@ impl Honest {
         } else {
             Rejection::Nowhere
         };
-        (rejection, confined)
+        (rejection, confined, region as usize)
     }
 }
 
@@ -482,6 +500,17 @@ fn rejections<C: Circuit<Fp> + Sync>(
         witness::sites(|| MockProver::run(row_log, circuit, instances.to_vec()).unwrap());
     let honest = Honest::new(&prover.plonk_fixture());
     drop(prover);
+    // The synthesis opens an input and commits to an output for each index.
+    // Their BLAKE2b regions therefore alternate in synthesis order.
+    let note_hashes: Vec<_> = honest
+        .names
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| (name == NOTE_HASH_REGION).then_some(index + 1))
+        .collect();
+    // The selector unit test below has no note hash regions.
+    assert!(note_hashes.is_empty() || note_hashes.len() == NOTES + NOTES);
+    let output_hashes: HashSet<_> = note_hashes.into_iter().skip(1).step_by(2).collect();
 
     let mut assignments = BTreeMap::<&str, Vec<usize>>::new();
     for (assignment, site) in sites.iter().enumerate() {
@@ -512,8 +541,23 @@ fn rejections<C: Circuit<Fp> + Sync>(
                 {
                     let synthesize = || synthesize_advice(row_log, circuit, instances).unwrap();
                     let (advice, lie) = witness::lie(assignment, synthesize);
-                    let (rejection, confined) =
-                        honest.rejection(&advice, lie.expect("the assignment is made"));
+                    let lie = lie.expect("the assignment is made");
+                    let (rejection, confined, region) = honest.rejection(&advice, lie);
+                    // An output seed or value is a private source, so the relation
+                    // also holds when the public commitment or balance follows it.
+                    // The fixed-statement circuit tests check those public ties.
+                    if site == "preimage nibble" && rejection == Rejection::Nowhere {
+                        let free_output_source = output_hashes.contains(&region)
+                            && matches!(lie, Lie::Cell { offset, .. }
+                                if (PREIMAGE_START..OUTPUT_SEED_END).contains(&offset)
+                                    || (OUTPUT_VALUE_START..OUTPUT_VALUE_END).contains(&offset));
+                        assert!(
+                            free_output_source,
+                            "unexpected free preimage in region {region}"
+                        );
+                        assert!(confined, "private output preimage must be range checked");
+                        continue;
+                    }
                     let mut sites = sites.lock().unwrap();
                     let site = sites.entry(site.into()).or_insert((Rejection::Cell, true));
                     *site = (rejection.max(site.0), confined && site.1);
@@ -529,9 +573,9 @@ fn rejections<C: Circuit<Fp> + Sync>(
 const MAX_WORKERS: usize = 4;
 const LIES_PER_SITE: usize = 24;
 
-/// The sites of the recovery circuit where no constraint on the lied cell
-/// rejects every lie.
-const NOT_PINNED: [(&str, Rejection); 7] = [
+/// The sites of the recovery circuit where no constraint on a computed cell
+/// rejects every lie. The free output seed and value sources are handled above.
+const NOT_PINNED: [(&str, Rejection); 6] = [
     // A limb of a reduction, like the quotient and remainder limbs below.
     // The carries of its integer equalities tie the limbs to the reduced
     // value, and the last carry has to be zero.
@@ -542,10 +586,7 @@ const NOT_PINNED: [(&str, Rejection); 7] = [
     // The nibbles of a word that a hash takes as input. The word that they
     // pack to is tied to the original a few rows on.
     ("encoded nibble", Rejection::Region),
-    // The blinder is a private output witness in the modeled relation.
-    ("output blinder limb", Rejection::Nowhere),
-    // The note opening ties the two note preimages and the shared key to
-    // later constraints.
+    // The note hashes and key derivations tie their preimages to later constraints.
     ("preimage nibble", Rejection::Later),
     ("quotient limb", Rejection::Later),
     ("remainder limb", Rejection::Later),

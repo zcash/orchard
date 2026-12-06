@@ -1,8 +1,9 @@
 //! Pinned circuit description and FRI proof.
 
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 use std::{fs, println, time::Instant};
 
+use crate::constants::L_VALUE;
 use ff::{Field, PrimeField};
 use halo2_proofs::{
     dev::MockProver,
@@ -10,9 +11,8 @@ use halo2_proofs::{
 };
 
 use super::super::{
-    Fp, BALANCE_COLUMN, COMMITMENT_ROW, FIELD_BYTES, NULLIFIER_ROW, PRIMARY_COLUMN, PRIMARY_LEN,
-    PUBLIC_IN_ROW, PUBLIC_OUT_ROW, PUBLIC_VALUES, ROOT_ROW, ROW_LOG, SIGHASH_COLUMN, SIGHASH_WORDS,
-    SIGHASH_WORD_BYTES,
+    Fp, BALANCE_COLUMN, BALANCE_ROW, COMMITMENT_ROW, FIELD_BYTES, NULLIFIER_ROW, PRIMARY_COLUMN,
+    PRIMARY_LEN, ROOT_ROW, ROW_LOG, SIGHASH_COLUMN, SIGHASH_WORDS, SIGHASH_WORD_BYTES,
 };
 use super::join_split_fixture;
 
@@ -78,25 +78,29 @@ impl JoinSplitKey {
     }
 }
 
-/// Whether the instance columns have the shape of the statement, with every word of
-/// `SigHash` and every public value in its range.
+/// Whether the instance columns have the expected shape, with the `SigHash` words
+/// and the signed i64 balance in range.
 fn accepts_instances(instances: &[Vec<Fp>]) -> bool {
     // In the order of `PRIMARY_COLUMN`, `SIGHASH_COLUMN` and `BALANCE_COLUMN`.
-    let [primary, sighash, public_values] = instances else {
+    let [primary, sighash, balance] = instances else {
         return false;
     };
-    [primary.len(), sighash.len(), public_values.len()]
-        == [PRIMARY_LEN, SIGHASH_WORDS, PUBLIC_VALUES]
+    let [balance] = balance.as_slice() else {
+        return false;
+    };
+    let magnitude_at_most = |field: Fp, maximum: u64| {
+        let bytes = field.to_repr();
+        bytes[size_of::<u64>()..].iter().all(|&byte| byte == 0)
+            && u64::from_le_bytes(bytes[..size_of::<u64>()].try_into().unwrap()) <= maximum
+    };
+    [primary.len(), sighash.len()] == [PRIMARY_LEN, SIGHASH_WORDS]
         && sighash.iter().all(|word| {
             word.to_repr()[SIGHASH_WORD_BYTES..]
                 .iter()
                 .all(|&byte| byte == 0)
         })
-        && public_values.iter().all(|value| {
-            value.to_repr()[size_of::<u64>()..]
-                .iter()
-                .all(|&byte| byte == 0)
-        })
+        && (magnitude_at_most(*balance, i64::MAX as u64)
+            || magnitude_at_most(-*balance, i64::MIN.unsigned_abs()))
 }
 
 fn fixture() -> (MockProver<Fp>, Vec<Vec<Fp>>) {
@@ -177,8 +181,7 @@ fn stored_join_split_proof_verifies() {
         (PRIMARY_COLUMN, COMMITMENT_ROW),
         (PRIMARY_COLUMN, COMMITMENT_ROW + 1),
         (SIGHASH_COLUMN, 0),
-        (BALANCE_COLUMN, PUBLIC_IN_ROW),
-        (BALANCE_COLUMN, PUBLIC_OUT_ROW),
+        (BALANCE_COLUMN, BALANCE_ROW),
     ] {
         let mut changed = canonical.clone();
         changed[column][row] += Fp::ONE;
@@ -187,11 +190,42 @@ fn stored_join_split_proof_verifies() {
 
     let mut missing_sighash = canonical.clone();
     missing_sighash[SIGHASH_COLUMN].clear();
-    let mut missing_public_amount = canonical.clone();
-    missing_public_amount[BALANCE_COLUMN].pop();
+    let mut missing_balance = canonical.clone();
+    missing_balance[BALANCE_COLUMN].clear();
+    let mut split_balance = canonical.clone();
+    split_balance[BALANCE_COLUMN] = vec![Fp::ZERO, Fp::ONE];
     let mut oversized_sighash = canonical.clone();
     oversized_sighash[SIGHASH_COLUMN][0] = Fp::from_u128(u128::MAX) + Fp::ONE;
-    for malformed in [missing_sighash, missing_public_amount, oversized_sighash] {
+    for malformed in [
+        missing_sighash,
+        missing_balance,
+        split_balance,
+        oversized_sighash,
+    ] {
+        assert!(key.read_proof(&malformed, encoded_proof).is_none());
+        assert!(!key.verify(&malformed, &proof));
+    }
+
+    for balance in [
+        Fp::from(i64::MAX as u64),
+        Fp::ZERO,
+        -Fp::from(i64::MIN.unsigned_abs()),
+    ] {
+        let mut instances = canonical.clone();
+        instances[BALANCE_COLUMN][BALANCE_ROW] = balance;
+        assert!(accepts_instances(&instances));
+    }
+
+    let oversized_balance = Fp::from_u128(1u128 << L_VALUE);
+    for balance in [
+        Fp::from(i64::MIN.unsigned_abs()),
+        -Fp::from(i64::MIN.unsigned_abs() + 1),
+        oversized_balance,
+        -oversized_balance,
+    ] {
+        let mut malformed = canonical.clone();
+        malformed[BALANCE_COLUMN][BALANCE_ROW] = balance;
+        assert!(!accepts_instances(&malformed));
         assert!(key.read_proof(&malformed, encoded_proof).is_none());
         assert!(!key.verify(&malformed, &proof));
     }

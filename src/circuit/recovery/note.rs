@@ -1,30 +1,32 @@
 //! The ZIP 2005 note hash, and the encodings of the fields of a note.
 //!
-//! An input enters as the preimage of its `rcm`. The hash derives `psi` and `rcm` from
-//! the preimage, and returns the encoding of the note that `NoteCommit` then absorbs.
+//! The hash derives `psi` and `rcm` for each input and output from its `rseed` and
+//! note fields. `NoteCommit` absorbs the same encoded fields.
 
 use alloc::vec::Vec;
 
 use ff::PrimeField;
-use group::GroupEncoding;
+use group::{Curve, GroupEncoding};
 use halo2_proofs::{
     circuit::{Layouter, Value},
     plonk::Error,
 };
 
 use crate::{
-    constants::{L_ORCHARD_BASE, L_VALUE},
-    note::ZIP2005_ORCHARD_QR_RCM_DOMAIN_SEPARATOR,
+    constants::{OrchardCommitDomains, L_ORCHARD_BASE, L_VALUE},
+    note::{RandomSeed, Rho, ZIP2005_ORCHARD_QR_RCM_DOMAIN_SEPARATOR},
+    value::NoteValue,
     Note,
 };
 
 use halo2_gadgets::{
     blake2b::{Blake2bConfig, Blake2bHasher, NIBBLES},
-    ecc::chip::EccPoint,
+    ecc::chip::{CompleteCurveConfig, EccPoint},
     utilities::reduction::ReductionConfig,
 };
 
 use super::{
+    commit_bases, pallas,
     prf_expand::{prf_expand, PSI_DOMAIN},
     Cell, Fp, Scalar, FIELD_BYTES, FIELD_WORDS, WORD_BITS, WORD_BYTES,
 };
@@ -42,6 +44,7 @@ const PREIMAGE_BYTES: usize = PSI_OFFSET + FIELD_BYTES;
 // The circuit packs the encoding of the note into radix-2^64 words.
 pub(super) const RHO_WORD: usize = (RHO_OFFSET - NOTE_OFFSET) / WORD_BYTES;
 pub(super) const PSI_WORD: usize = (PSI_OFFSET - NOTE_OFFSET) / WORD_BYTES;
+pub(super) const VALUE_WORD: usize = RHO_WORD - 1;
 /// The bit length of the encoding of a point.
 pub(super) const POINT_BITS: usize = FIELD_WORDS * WORD_BITS;
 
@@ -100,15 +103,60 @@ pub(super) fn note_hash_limbs(
 /// [`RandomSeed::rcm_v3`]: crate::note::RandomSeed::rcm_v3
 pub(super) fn qr_preimage(note: &Note) -> [u8; PREIMAGE_BYTES] {
     let address = note.recipient();
+    qr_preimage_from_parts(
+        note.rseed(),
+        address.g_d().to_affine(),
+        address.pk_d().inner().to_affine(),
+        note.value(),
+        note.rho(),
+    )
+}
+
+/// Encode the preimage of the note blinder, including the derived `psi`.
+pub(super) fn qr_preimage_from_parts(
+    rseed: &RandomSeed,
+    g_d: pallas::Affine,
+    pk_d: pallas::Affine,
+    value: NoteValue,
+    rho: Rho,
+) -> [u8; PREIMAGE_BYTES] {
     let mut bytes = Vec::with_capacity(PREIMAGE_BYTES);
-    bytes.extend_from_slice(note.rseed().as_bytes());
+    bytes.extend_from_slice(rseed.as_bytes());
     bytes.push(ZIP2005_ORCHARD_QR_RCM_DOMAIN_SEPARATOR);
-    bytes.extend_from_slice(&address.g_d().to_bytes());
-    bytes.extend_from_slice(&address.pk_d().to_bytes());
-    bytes.extend_from_slice(&note.value().inner().to_le_bytes());
-    bytes.extend_from_slice(&note.rho().to_bytes());
-    bytes.extend_from_slice(&note.psi().to_repr());
+    bytes.extend_from_slice(&g_d.to_bytes());
+    bytes.extend_from_slice(&pk_d.to_bytes());
+    bytes.extend_from_slice(&value.inner().to_le_bytes());
+    bytes.extend_from_slice(&rho.to_bytes());
+    bytes.extend_from_slice(&rseed.psi(&rho).to_repr());
     bytes.try_into().unwrap()
+}
+
+/// Commit to the hashed fields with the derived blinder and return the encoded bits.
+pub(super) fn note_commit(
+    curve: &CompleteCurveConfig,
+    reduction: &ReductionConfig,
+    mut layouter: impl Layouter<Fp>,
+    words: &[Cell],
+    rcm: &[Cell],
+) -> Result<(EccPoint, Vec<Cell>), Error> {
+    let bits = reduction.limb_bits(layouter.namespace(|| "encoded V3 note"), words)?;
+    let blinder = reduction.limb_bits(layouter.namespace(|| "derived blinder bits"), rcm)?;
+    // The PRF absorbs the full canonical encodings of rho and psi. Sinsemilla
+    // absorbs the low L_ORCHARD_BASE bits of each.
+    let message = [
+        &bits[..RHO_WORD * WORD_BITS + L_ORCHARD_BASE],
+        &bits[PSI_WORD * WORD_BITS..PSI_WORD * WORD_BITS + L_ORCHARD_BASE],
+    ]
+    .concat();
+    let (q, r) = commit_bases(OrchardCommitDomains::NoteCommit);
+    let commitment = curve.sinsemilla_commit(
+        layouter.namespace(|| "NoteCommit"),
+        q,
+        r,
+        &message,
+        &blinder,
+    )?;
+    Ok((commitment, bits))
 }
 
 /// The low `L_ORCHARD_BASE` bits of the canonical encoding of a base field element.
@@ -125,7 +173,7 @@ pub(super) fn base_bits(
 
 /// The bits of the compressed encoding of a point: its x-coordinate, then the parity
 /// of its y-coordinate.
-pub(super) fn point_bits(
+fn point_bits(
     reduction: &ReductionConfig,
     mut layouter: impl Layouter<Fp>,
     point: &EccPoint,
@@ -169,7 +217,7 @@ mod tests {
     use super::*;
     use crate::{
         builder::testing::arb_spendable_note, note::PRF_EXPAND_PERSONALIZATION, spec::to_scalar,
-        value::NoteValue, NoteVersion,
+        NoteVersion,
     };
     use halo2_gadgets::utilities::reduction::le_words;
 

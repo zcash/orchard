@@ -1,7 +1,5 @@
 //! Rehashed note membership and integer value balance for IronwoodJoinSplit.
 
-use alloc::vec::Vec;
-
 use crate::constants::L_VALUE;
 use ff::Field;
 use halo2_gadgets::{
@@ -21,7 +19,7 @@ use halo2_proofs::{
     poly::Rotation,
 };
 
-use super::{Cell, Fp, PUBLIC_IN_ROW, PUBLIC_OUT_ROW};
+use super::{Cell, Fp, BALANCE_ROW};
 
 const WIDTH: usize = 3;
 const RATE: usize = 2;
@@ -36,8 +34,7 @@ pub(super) struct Config {
 }
 
 impl Config {
-    /// Configures the chips, with the balance reading the public values from the
-    /// instance column `balance`.
+    /// Configures the chips, including the signed balance in the instance column `balance`.
     pub(super) fn configure(meta: &mut ConstraintSystem<Fp>, balance: Column<Instance>) -> Self {
         let witness = meta.advice_column();
         meta.enable_equality(witness);
@@ -163,6 +160,8 @@ impl Config {
 
 /// Two-bit windows exactly divide the Orchard note value width.
 const WINDOW_BITS: usize = 2;
+/// Shift the signed i64 balance range into the unsigned note-value range.
+const SIGNED_BALANCE_OFFSET: u64 = i64::MIN.unsigned_abs();
 
 #[derive(Clone, Debug)]
 pub(super) struct BalanceConfig {
@@ -175,7 +174,7 @@ pub(super) struct BalanceConfig {
 }
 
 impl BalanceConfig {
-    /// Configures the balance of the public values in the instance column `balance`.
+    /// Configures the signed balance in the instance column `balance`.
     /// It assigns its zeros through the constant column that the caller enables.
     pub(super) fn configure(meta: &mut ConstraintSystem<Fp>, balance: Column<Instance>) -> Self {
         let input = meta.advice_column();
@@ -187,7 +186,7 @@ impl BalanceConfig {
         meta.enable_equality(balance);
 
         let step = meta.selector();
-        meta.create_gate("join-split balance", |meta| {
+        meta.create_gate("signed join-split balance", |meta| {
             let step = meta.query_selector(step);
             let input = meta.query_advice(input, Rotation::cur());
             let output = meta.query_advice(output, Rotation::cur());
@@ -208,43 +207,21 @@ impl BalanceConfig {
         }
     }
 
-    /// Enforce public inputs plus note inputs equal public outputs plus note outputs.
+    /// Bind the signed difference between input and output note values to the instance.
     pub(super) fn enforce(
         &self,
         mut layouter: impl Layouter<Fp>,
         inputs: &[Cell],
         outputs: &[Cell],
     ) -> Result<(), Error> {
-        let (public_in, public_out) = layouter.assign_region(
-            || "public values in and out",
-            |mut region| {
-                let public_in = region.assign_advice_from_instance(
-                    || "public value in",
-                    self.balance,
-                    PUBLIC_IN_ROW,
-                    self.input,
-                    0,
-                )?;
-                let public_out = region.assign_advice_from_instance(
-                    || "public value out",
-                    self.balance,
-                    PUBLIC_OUT_ROW,
-                    self.output,
-                    0,
-                )?;
-                Ok((public_in, public_out))
-            },
-        )?;
-        let inputs: Vec<_> = inputs.iter().chain([&public_in]).collect();
-        let outputs: Vec<_> = outputs.iter().chain([&public_out]).collect();
-        for value in inputs.iter().chain(&outputs) {
+        for value in inputs.iter().chain(outputs) {
             layouter.assign_region(
-                || "unsigned value",
+                || "unsigned note value",
                 |mut region| {
                     self.range.copy_decompose(
                         &mut region,
                         0,
-                        (*value).clone(),
+                        value.clone(),
                         true,
                         L_VALUE,
                         L_VALUE / WINDOW_BITS,
@@ -256,22 +233,56 @@ impl BalanceConfig {
 
         // Even at the circuit's row limit, summing 64-bit values cannot
         // wrap around Fp. Equality here therefore means integer equality.
-        layouter.assign_region(
+        let (total, shifted) = layouter.assign_region(
             || "sum join-split values",
             |mut region| {
                 let mut sum =
                     region.assign_advice_from_constant(|| "initial sum", self.sum, 0, Fp::ZERO)?;
                 for row in 0..inputs.len().max(outputs.len()) {
                     self.step.enable(&mut region, row)?;
-                    let input =
-                        copy_or_zero(&mut region, self.input, row, inputs.get(row).copied())?;
-                    let output =
-                        copy_or_zero(&mut region, self.output, row, outputs.get(row).copied())?;
+                    let input = copy_or_zero(&mut region, self.input, row, inputs.get(row))?;
+                    let output = copy_or_zero(&mut region, self.output, row, outputs.get(row))?;
                     let next_sum =
                         sum.value().copied() + input.value().copied() - output.value().copied();
                     sum = region.witness(|| "running sum", self.sum, row + 1, || next_sum)?;
                 }
-                region.constrain_constant(sum.cell(), Fp::ZERO)
+                let offset_row = inputs.len().max(outputs.len());
+                self.step.enable(&mut region, offset_row)?;
+                let offset = region.assign_advice_from_constant(
+                    || "signed balance offset",
+                    self.input,
+                    offset_row,
+                    Fp::from(SIGNED_BALANCE_OFFSET),
+                )?;
+                region.assign_advice_from_constant(
+                    || "zero output",
+                    self.output,
+                    offset_row,
+                    Fp::ZERO,
+                )?;
+                let shifted = region.witness(
+                    || "offset signed balance",
+                    self.sum,
+                    offset_row + 1,
+                    || sum.value().copied() + offset.value().copied(),
+                )?;
+                Ok((sum, shifted))
+            },
+        )?;
+        layouter.constrain_instance(total.cell(), self.balance, BALANCE_ROW)?;
+        // [-2^63, 2^63 - 1] becomes [0, 2^64 - 1] after the offset.
+        layouter.assign_region(
+            || "signed balance range",
+            |mut region| {
+                self.range.copy_decompose(
+                    &mut region,
+                    0,
+                    shifted.clone(),
+                    true,
+                    L_VALUE,
+                    L_VALUE / WINDOW_BITS,
+                )?;
+                Ok(())
             },
         )
     }
@@ -291,8 +302,10 @@ fn copy_or_zero(
 
 #[cfg(test)]
 mod tests {
+    use super::super::encode_balance;
     use super::*;
-    use crate::value::NoteValue;
+    use crate::value::{NoteValue, ValueSum};
+    use alloc::vec::Vec;
     use ff::PrimeField;
     use halo2_proofs::plonk::fri::{FriParameters, LookupArgument, ReferenceKey};
     use halo2_proofs::{circuit::SimpleFloorPlanner, dev::MockProver, plonk::Circuit};
@@ -372,8 +385,9 @@ mod tests {
         let input = NoteValue::from_raw(INPUT_AMOUNT);
         let output = NoteValue::from_raw(OUTPUT_AMOUNT);
         let fixture = BalanceFixture::new(&[input, input], &[output, output]);
-        let instances = public_values(2, 12);
-        let key_instances = public_values(0, 0);
+        let balance = ((input - output) + (input - output)).unwrap();
+        let instances = public_balance(balance);
+        let key_instances = public_balance(ValueSum::zero());
         let empty_shape = BalanceFixture::new(&[NoteValue::ZERO; 2], &[NoteValue::ZERO; 2]);
         let params = FriParameters::new(ROW_LOG + 1, BLOWUP_LOG, QUERY_COUNT).unwrap();
         let key = ReferenceKey::from_fixture(
@@ -387,24 +401,36 @@ mod tests {
         let proof_fixture = MockProver::run(ROW_LOG, &fixture, instances.clone()).unwrap();
         let proof = key.prove_fixture(&proof_fixture, &instances).unwrap();
         assert!(key.verify(&instances, &proof));
-        assert!(!key.verify(&public_values(2, 11), &proof));
-        // The proof binds both amounts, even for the same net value.
-        assert!(!key.verify(&public_values(3, 13), &proof));
+        assert!(!key.verify(&public_balance(input - output), &proof));
+        let opposite = ((output - input) + (output - input)).unwrap();
+        assert!(!key.verify(&public_balance(opposite), &proof));
     }
 
-    fn public_values(input: u64, output: u64) -> Vec<Vec<Fp>> {
-        vec![vec![Fp::from(input), Fp::from(output)]]
+    fn public_balance(balance: ValueSum) -> Vec<Vec<Fp>> {
+        vec![vec![encode_balance(balance)]]
     }
 
     #[test]
     fn constrains_unsigned_values_and_public_balance() {
         let value = NoteValue::from_raw(INPUT_AMOUNT);
-        for (inputs, outputs, public) in [
-            (vec![value], vec![], public_values(0, INPUT_AMOUNT)),
-            (vec![], vec![value], public_values(INPUT_AMOUNT, 0)),
+        let zero = NoteValue::ZERO;
+        for (inputs, outputs, balance) in [
+            (vec![value], vec![], value - zero),
+            (vec![], vec![value], zero - value),
+            (vec![value], vec![value], ValueSum::zero()),
+            (
+                vec![NoteValue::from_raw(i64::MAX as u64)],
+                vec![],
+                ValueSum::from_raw(i64::MAX),
+            ),
+            (
+                vec![],
+                vec![NoteValue::from_raw(SIGNED_BALANCE_OFFSET)],
+                ValueSum::from_raw(i64::MIN),
+            ),
         ] {
             let fixture = BalanceFixture::new(&inputs, &outputs);
-            MockProver::run(ROW_LOG, &fixture, public)
+            MockProver::run(ROW_LOG, &fixture, public_balance(balance))
                 .unwrap()
                 .assert_satisfied();
         }
@@ -412,24 +438,40 @@ mod tests {
         let empty = BalanceFixture::new(&[], &[]);
         let too_large = Fp::from_u128(1u128 << L_VALUE);
         for invalid in [-Fp::ONE, too_large] {
-            let instances = vec![vec![invalid, invalid]];
-            assert!(MockProver::run(ROW_LOG, &empty, instances)
-                .unwrap()
-                .verify()
-                .is_err());
-
             let fixture = BalanceFixture {
                 inputs: vec![Value::known(invalid)],
                 outputs: vec![Value::known(invalid)],
             };
-            assert!(MockProver::run(ROW_LOG, &fixture, public_values(0, 0))
+            assert!(
+                MockProver::run(ROW_LOG, &fixture, public_balance(ValueSum::zero()))
+                    .unwrap()
+                    .verify()
+                    .is_err()
+            );
+        }
+        assert!(
+            MockProver::run(ROW_LOG, &empty, public_balance(value - zero))
+                .unwrap()
+                .verify()
+                .is_err()
+        );
+        for (inputs, outputs, public) in [
+            (
+                vec![NoteValue::from_raw(SIGNED_BALANCE_OFFSET)],
+                vec![],
+                Fp::from(SIGNED_BALANCE_OFFSET),
+            ),
+            (
+                vec![],
+                vec![NoteValue::from_raw(SIGNED_BALANCE_OFFSET + 1)],
+                -Fp::from(SIGNED_BALANCE_OFFSET + 1),
+            ),
+        ] {
+            let fixture = BalanceFixture::new(&inputs, &outputs);
+            assert!(MockProver::run(ROW_LOG, &fixture, vec![vec![public]])
                 .unwrap()
                 .verify()
                 .is_err());
         }
-        assert!(MockProver::run(ROW_LOG, &empty, public_values(1, 0))
-            .unwrap()
-            .verify()
-            .is_err());
     }
 }
