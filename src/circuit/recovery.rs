@@ -53,12 +53,12 @@ const ROOT_ROW: usize = 0;
 const NULLIFIER_ROW: usize = ROOT_ROW + 1;
 const COMMITMENT_ROW: usize = NULLIFIER_ROW + NOTES;
 const PRIMARY_LEN: usize = COMMITMENT_ROW + NOTES;
-/// Circuit domain size for IronwoodJoinSplit.
-const ROW_LOG: u32 = 18;
+/// Circuit domain size for the two-lane BLAKE2b layout.
+const ROW_LOG: u32 = 16;
 
 #[derive(Clone)]
 struct Config {
-    hash: HashConfig,
+    hashes: [HashConfig; NOTES],
     reduction: ReductionConfig,
     curve: CompleteCurve,
     payment: PaymentConfig,
@@ -66,8 +66,10 @@ struct Config {
 
 impl Config {
     fn configure(meta: &mut ConstraintSystem<Fp>) -> Self {
+        let first_hash = HashConfig::configure(meta);
+        let second_hash = first_hash.second_lane(meta);
         Self {
-            hash: HashConfig::configure(meta),
+            hashes: [first_hash, second_hash],
             reduction: ReductionConfig::configure(meta),
             curve: CompleteCurve::configure(meta),
             payment: PaymentConfig::configure(meta),
@@ -127,9 +129,9 @@ impl Circuit<Fp> for IronwoodJoinSplit {
         config: Self::Config,
         mut layouter: impl Layouter<Fp>,
     ) -> Result<(), Error> {
-        config.hash.load_table(&mut layouter)?;
+        config.hashes[0].load_table(&mut layouter)?;
         config.curve.load(&mut layouter)?;
-        let instance = config.hash.instance;
+        let instance = config.hashes[0].instance;
         let sk = self.sk.as_ref().map(|sk| *sk.to_bytes());
         let (nk, ivks) = keys::derive_keys(&config, layouter.namespace(|| "shared keys"), sk)?;
 
@@ -141,6 +143,7 @@ impl Circuit<Fp> for IronwoodJoinSplit {
                 layouter.namespace(|| format!("input {index}")),
                 &nk,
                 &ivks,
+                &config.hashes[index],
             )?;
             layouter.constrain_instance(nullifier.cell(), instance, NULLIFIER_ROW + index)?;
             inputs.push(value);

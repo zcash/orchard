@@ -15,7 +15,7 @@ use crate::{
 };
 
 use super::{
-    blake2b,
+    blake2b::{self, HashConfig},
     curve::CurvePoint,
     reduction::ReductionConfig,
     tree::{DEPTH, LEGACY_LEAF_DOMAIN, LEGACY_NODE_DOMAIN},
@@ -33,12 +33,13 @@ impl InputNote {
         mut layouter: impl Layouter<Fp>,
         nk: &Cell,
         ivks: &[Cell; 2],
+        hash: &HashConfig,
     ) -> Result<(Cell, Cell), Error> {
         let Config {
-            hash,
             reduction,
             curve,
             payment,
+            ..
         } = config;
         let preimage = self
             .note

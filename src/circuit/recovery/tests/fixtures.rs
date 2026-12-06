@@ -16,7 +16,7 @@ use crate::circuit::recovery::{
 
 use super::join_split_fixture;
 
-// Parameters used by the pinned k = 18 proof.
+// Parameters used by the pinned k = 16 proof.
 const BLOWUP_LOG: u32 = 6;
 const QUERIES: usize = 37;
 const GRINDING_BITS: u32 = 20;

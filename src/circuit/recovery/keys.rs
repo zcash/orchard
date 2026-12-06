@@ -33,20 +33,27 @@ pub(super) struct LegacyKeyLimbs {
 impl HashConfig {
     pub(super) fn legacy_key_limbs(
         &self,
+        randomness_hash: &HashConfig,
         reduction: &ReductionConfig,
         mut layouter: impl Layouter<Fp>,
         spending_key: Value<[u8; KEY_BYTES]>,
     ) -> Result<LegacyKeyLimbs, Error> {
-        let [ask_hash, nk_hash, rivk_hash] = layouter.assign_region(
-            || "ZIP 2005 BindKeys^sk PRFs",
+        let (key, ask_hash, nk_hash) = layouter.assign_region(
+            || "ZIP 2005 ask and nk PRFs",
             |mut region| {
                 let mut hasher = Hasher::new(self, &mut region)?;
                 let key = hasher.assign_preimage(&spending_key.transpose_array())?;
-                Ok([
-                    hasher.expand_key(&key, ASK_DOMAIN)?,
-                    hasher.expand_key(&key, NK_DOMAIN)?,
-                    hasher.expand_key(&key, LEGACY_RIVK_DOMAIN)?,
-                ])
+                let ask_hash = hasher.expand_key(&key, ASK_DOMAIN)?;
+                let nk_hash = hasher.expand_key(&key, NK_DOMAIN)?;
+                Ok((key, ask_hash, nk_hash))
+            },
+        )?;
+        // Hash the same constrained spending-key nibbles in the second lane.
+        let rivk_hash = layouter.assign_region(
+            || "ZIP 2005 external rivk PRF",
+            |mut region| {
+                let mut hasher = Hasher::new(randomness_hash, &mut region)?;
+                hasher.expand_key(&key, LEGACY_RIVK_DOMAIN)
             },
         )?;
 
@@ -116,17 +123,22 @@ pub(super) fn derive_keys(
     sk: Value<[u8; KEY_BYTES]>,
 ) -> Result<(Cell, [Cell; 2]), Error> {
     let Config {
-        hash,
+        hashes: [hash, randomness_hash],
         reduction,
         curve,
         ..
     } = config;
-    let keys = hash.legacy_key_limbs(reduction, layouter.namespace(|| "legacy key PRFs"), sk)?;
+    let keys = hash.legacy_key_limbs(
+        randomness_hash,
+        reduction,
+        layouter.namespace(|| "legacy key PRFs"),
+        sk,
+    )?;
     let ask = reduction.limb_bits(layouter.namespace(|| "ask bits"), &keys.ask)?;
     let ak = curve.multiply(layouter.namespace(|| "ak"), spend_auth_generator(), &ask)?;
     let ak = reduction.base_words(layouter.namespace(|| "canonical ak"), &ak.inner().x())?;
     let nk = reduction.base_from_words(layouter.namespace(|| "nk"), &keys.nk)?;
-    let internal_rivk = hash.internal_rivk_limbs(
+    let internal_rivk = randomness_hash.internal_rivk_limbs(
         reduction,
         layouter.namespace(|| "internal rivk"),
         &keys.external_rivk,
@@ -215,6 +227,7 @@ mod tests {
         ) -> Result<(), Error> {
             hash.load_table(&mut layouter)?;
             let limbs = hash.legacy_key_limbs(
+                &hash,
                 &reduction,
                 layouter.namespace(|| "legacy key derivation"),
                 self.spending_key,
