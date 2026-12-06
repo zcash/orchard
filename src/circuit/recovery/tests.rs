@@ -18,17 +18,26 @@ use proptest::{
 use super::{
     tree::{LegacyLeaf, RecoveryPath, RecoveryTree, DEPTH},
     Fp, InputNote, Instance, IronwoodJoinSplit, OutputNote, COMMITMENT_ROW, KEY_BYTES, NOTES,
-    ROW_LOG,
+    PRIMARY_COLUMN, ROW_LOG,
 };
 
 mod fixtures;
 mod native;
 mod rigidity;
 
+// The values of the pinned fixture. The inputs and the public value that enters the
+// pool sum to the outputs and the public value that leaves it.
+const FIXTURE_INPUTS: [u64; NOTES] = [9, 5];
+const FIXTURE_OUTPUTS: [u64; NOTES] = [7, 6];
+const FIXTURE_PUBLIC: [u64; 2] = [2, 3];
+
+/// The join-split of the pinned proof, with an input under each address scope.
 fn join_split_fixture() -> (IronwoodJoinSplit, Instance) {
-    fixture_with_values([9, 5], [7, 6], [2, 3])
+    fixture_with_values(FIXTURE_INPUTS, FIXTURE_OUTPUTS, FIXTURE_PUBLIC)
 }
 
+/// A join-split of notes with the given values, under one spending key, and the
+/// public values that enter and leave the pool.
 fn fixture_with_values(
     inputs: [u64; NOTES],
     outputs: [u64; NOTES],
@@ -77,7 +86,7 @@ fn fixture_with_values(
             tree.path(position).unwrap()
         };
         InputNote {
-            note: Value::known(notes[index].clone()),
+            note: Value::known(notes[index]),
             path: Value::known(path),
             scope: Value::known(scopes[index]),
         }
@@ -89,11 +98,11 @@ fn fixture_with_values(
         Note::from_parts(note.recipient(), note.value(), rho, seed, NoteVersion::V3).unwrap()
     });
     let output_notes = notes_out.each_ref().map(|note| {
-        let gd = note.recipient().g_d();
-        let pkd = note.recipient().pk_d().inner();
+        let g_d = note.recipient().g_d();
+        let pk_d = note.recipient().pk_d().inner();
         OutputNote {
-            gd: Value::known(gd.to_affine()),
-            pkd: Value::known(pkd.to_affine()),
+            g_d: Value::known(g_d.to_affine()),
+            pk_d: Value::known(pk_d.to_affine()),
             value: Value::known(note.value()),
             psi: Value::known(note.psi()),
             rcm: Value::known(note.rcm()),
@@ -172,7 +181,7 @@ fn rejects_wrong_scope_and_requires_the_same_key_for_both_inputs() {
 fn rejects_an_incorrect_output_commitment() {
     let (circuit, instance) = join_split_fixture();
     let mut instances = instance.to_halo2_instance();
-    instances[0][COMMITMENT_ROW + 1] += Fp::ONE;
+    instances[PRIMARY_COLUMN][COMMITMENT_ROW + 1] += Fp::ONE;
     assert!(MockProver::run(ROW_LOG, &circuit, instances)
         .unwrap()
         .verify()

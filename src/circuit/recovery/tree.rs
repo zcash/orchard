@@ -1,12 +1,17 @@
-//! The rehashed Ironwood note tree used by the recovery circuit.
+//! The rehashed Ironwood note commitment tree that the recovery circuit opens.
+//!
+//! ZIP 2005 leaves the hash of this tree open. Poseidon is a placeholder for it:
+//! constraining BLAKE3 over a prime field took about half of the circuit. A leaf hashes
+//! the extracted commitment of a note with its `rho`.
 
 use alloc::vec::Vec;
 use ff::Field;
 use halo2_gadgets::poseidon::primitives::{ConstantLength, Hash, P128Pow5T3};
 
 use crate::{
+    constants::MERKLE_DEPTH_ORCHARD,
     note::{ExtractedNoteCommitment, Rho},
-    Note, NOTE_COMMITMENT_TREE_DEPTH,
+    Note,
 };
 
 use super::Fp;
@@ -16,7 +21,8 @@ pub(super) const LEGACY_LEAF_DOMAIN: u64 = 5;
 const LEGACY_EMPTY_DOMAIN: u64 = 6;
 pub(super) const LEGACY_NODE_DOMAIN: u64 = 7;
 
-pub(super) const DEPTH: usize = NOTE_COMMITMENT_TREE_DEPTH;
+/// The rehashed tree has the depth of the Orchard note commitment tree.
+pub(super) const DEPTH: usize = MERKLE_DEPTH_ORCHARD;
 const CAPACITY: u64 = 1 << DEPTH;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,27 +1,19 @@
-//! Key binding and incoming viewing keys for the shared ZIP 2005 spending key.
+//! The `PRF^expand` derivations of the key components that the join-split binds to `sk`.
 
 use alloc::vec::Vec;
 
-use super::KEY_BYTES;
 use super::{
-    blake2b::{HashConfig, Hasher, NIBBLES, NIBBLES_PER_BYTE},
+    blake2b::{
+        HashConfig, Hasher, ASK_DOMAIN, INTERNAL_RIVK_DOMAIN, LEGACY_RIVK_DOMAIN, NIBBLES_PER_BYTE,
+        NK_DOMAIN,
+    },
     reduction::ReductionConfig,
-    Cell, Config, Fp, Scalar,
-};
-use crate::constants::{
-    fixed_bases::spend_auth_g::generator as spend_auth_generator, OrchardCommitDomains,
-    L_ORCHARD_BASE,
+    Cell, Fp, Scalar, KEY_BYTES,
 };
 use halo2_proofs::{
     circuit::{Layouter, Value},
     plonk::Error,
 };
-
-/// PrfExpand domains for the three Orchard components in BindKeys^sk.
-pub(super) const ASK_DOMAIN: u8 = 0x06;
-const NK_DOMAIN: u8 = 0x07;
-const LEGACY_RIVK_DOMAIN: u8 = 0x08;
-const INTERNAL_RIVK_DOMAIN: u8 = 0x83;
 
 /// Canonical radix-2^64 limbs. The scalar and base values use distinct moduli.
 pub(super) struct LegacyKeyLimbs {
@@ -92,8 +84,7 @@ impl Hasher<'_, '_> {
     fn expand_key(&mut self, key: &[Cell], domain: u8) -> Result<Vec<Cell>, Error> {
         assert_eq!(key.len(), KEY_BYTES * NIBBLES_PER_BYTE);
         let mut message = key.to_vec();
-        let domain = self.constant::<NIBBLES>(u64::from(domain));
-        message.extend_from_slice(&domain[..NIBBLES_PER_BYTE]);
+        message.extend_from_slice(&self.constant_byte(domain));
         self.hash(&message)
     }
 
@@ -109,68 +100,11 @@ impl Hasher<'_, '_> {
         assert_eq!(nk_encoding.len(), KEY_BYTES * NIBBLES_PER_BYTE);
         let mut message = Vec::with_capacity((KEY_BYTES * 3 + 1) * NIBBLES_PER_BYTE);
         message.extend_from_slice(key);
-        let separator = self.constant::<NIBBLES>(u64::from(domain));
-        message.extend_from_slice(&separator[..NIBBLES_PER_BYTE]);
+        message.extend_from_slice(&self.constant_byte(domain));
         message.extend_from_slice(ak_encoding);
         message.extend_from_slice(nk_encoding);
         self.hash(&message)
     }
-}
-
-pub(super) fn derive_keys(
-    config: &Config,
-    mut layouter: impl Layouter<Fp>,
-    sk: Value<[u8; KEY_BYTES]>,
-) -> Result<(Cell, [Cell; 2]), Error> {
-    let Config {
-        hashes: [hash, randomness_hash],
-        reduction,
-        curve,
-        ..
-    } = config;
-    let keys = hash.legacy_key_limbs(
-        randomness_hash,
-        reduction,
-        layouter.namespace(|| "legacy key PRFs"),
-        sk,
-    )?;
-    let ask = reduction.limb_bits(layouter.namespace(|| "ask bits"), &keys.ask)?;
-    let ak = curve.multiply(layouter.namespace(|| "ak"), spend_auth_generator(), &ask)?;
-    let ak = reduction.base_words(layouter.namespace(|| "canonical ak"), &ak.inner().x())?;
-    let nk = reduction.base_from_words(layouter.namespace(|| "nk"), &keys.nk)?;
-    let internal_rivk = randomness_hash.internal_rivk_limbs(
-        reduction,
-        layouter.namespace(|| "internal rivk"),
-        &keys.external_rivk,
-        &ak,
-        &keys.nk,
-    )?;
-
-    let ak_bits = reduction.limb_bits(layouter.namespace(|| "ak bits"), &ak)?;
-    let nk_bits = reduction.limb_bits(layouter.namespace(|| "nk bits"), &keys.nk)?;
-    let message = [&ak_bits[..L_ORCHARD_BASE], &nk_bits[..L_ORCHARD_BASE]].concat();
-    let domain = OrchardCommitDomains::CommitIvk;
-    let ivk_hash =
-        curve.sinsemilla_hash(layouter.namespace(|| "shared IVK hash"), &domain, &message)?;
-
-    let mut derive_ivk = |scope: &'static str, rivk: &[Cell]| {
-        let mut layouter = layouter.namespace(|| scope);
-        let bits = reduction.limb_bits(layouter.namespace(|| "rivk bits"), rivk)?;
-        let ivk = curve
-            .blind_sinsemilla(
-                layouter.namespace(|| "CommitIvk"),
-                &domain,
-                &ivk_hash,
-                &bits,
-            )?
-            .inner()
-            .x();
-        reduction.require_nonzero(layouter.namespace(|| "nonzero ivk"), &ivk)?;
-        Ok::<_, Error>(ivk)
-    };
-    let external = derive_ivk("external ivk", &keys.external_rivk)?;
-    let internal = derive_ivk("internal ivk", &internal_rivk)?;
-    Ok((nk, [external, internal]))
 }
 
 #[cfg(test)]
@@ -182,7 +116,7 @@ mod tests {
         test_runner::TestRunner,
     };
 
-    use super::super::curve::CompleteCurve;
+    use super::super::{curve::CompleteCurve, le_words};
     use super::*;
     use crate::{
         builder::testing::arb_spendable_note,
@@ -269,9 +203,9 @@ mod tests {
                 fvk.nk().inner().to_repr(),
                 fvk.rivk(Scope::External).inner().to_repr(),
             ]
-            .iter()
-            .flat_map(|bytes| bytes.as_chunks::<{ size_of::<u64>() }>().0)
-            .map(|word| Fp::from(u64::from_le_bytes(*word))),
+            .into_iter()
+            .flat_map(le_words)
+            .map(Fp::from),
         );
         let circuit = LegacyKeys {
             spending_key: Value::known(*sk.to_bytes()),

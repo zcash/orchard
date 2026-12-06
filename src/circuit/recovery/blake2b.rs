@@ -1,17 +1,18 @@
-//! The BLAKE2b constraints for ZIP 2005 note and key derivation.
+//! A BLAKE2b-512 chip for the `PRF^expand` calls of the recovery statement.
+//!
+//! The chip holds each word as little-endian nibbles. A lookup constrains every XOR,
+//! and gates constrain the additions, the one-bit rotations and the packing of nibbles
+//! into words. `keys` and `note` lay out the preimages that it hashes.
 
 use alloc::{vec, vec::Vec};
 
-use super::{
-    reduction::ReductionConfig, witness::Witness, Cell, Fp, Scalar, FIELD_BYTES, WORD_BYTES,
-};
-use crate::note::{PRF_EXPAND_PERSONALIZATION, ZIP2005_ORCHARD_QR_RCM_DOMAIN_SEPARATOR};
+use super::{witness::Witness, Cell, Fp, WORD_BYTES};
+use crate::note::PRF_EXPAND_PERSONALIZATION;
 use ff::PrimeField;
-use group::GroupEncoding;
 use halo2_gadgets::utilities::range_check;
 use halo2_proofs::{
-    circuit::{Layouter, Region, SimpleFloorPlanner, Value},
-    plonk::{Advice, Circuit, Column, ConstraintSystem, Error, Instance, Selector, TableColumn},
+    circuit::{Layouter, Region, Value},
+    plonk::{Advice, Column, ConstraintSystem, Error, Instance, Selector, TableColumn},
     poly::Rotation,
 };
 
@@ -55,13 +56,23 @@ const BLOCK_BYTES: usize = BLOCK_WORDS * WORD_BYTES;
 pub(super) const DIGEST_WORDS: usize = IV.len();
 const PARAMETER_WORD: u64 = 0x0101_0040; // Fanout 1, depth 1, no key, 64-byte digest.
 
-/// ZIP 2005 frames the preimage as rseed, domain, gd, pkd, value, rho, psi.
-pub(super) const DOMAIN_OFFSET: usize = FIELD_BYTES;
-const RHO_OFFSET: usize = DOMAIN_OFFSET + 1 + 2 * FIELD_BYTES + WORD_BYTES;
-const PSI_OFFSET: usize = RHO_OFFSET + FIELD_BYTES;
-pub(super) const PREIMAGE_BYTES: usize = PSI_OFFSET + FIELD_BYTES;
-/// Domain of PrfExpand::PSI in zcash_spec.
-const PSI_DOMAIN: u64 = 0x09;
+// The domain separators of the `PRF^expand` calls that the circuit constrains.
+//
+// `zcash_spec::PrfExpand` keeps its domain separators private, so that every domain is
+// defined in one place. The circuit lays out the preimages itself and needs the bytes,
+// so it restates the ones it uses here and nowhere else. The tests of `keys` and `note`
+// check each of them against the native derivation, which goes through `PrfExpand`.
+
+/// The domain of `PrfExpand::ORCHARD_ASK`.
+pub(super) const ASK_DOMAIN: u8 = 0x06;
+/// The domain of `PrfExpand::ORCHARD_NK`.
+pub(super) const NK_DOMAIN: u8 = 0x07;
+/// The domain of `PrfExpand::ORCHARD_RIVK`.
+pub(super) const LEGACY_RIVK_DOMAIN: u8 = 0x08;
+/// The domain of `PrfExpand::PSI`.
+pub(super) const PSI_DOMAIN: u8 = 0x09;
+/// The domain of `PrfExpand::ORCHARD_RIVK_INTERNAL`.
+pub(super) const INTERNAL_RIVK_DOMAIN: u8 = 0x83;
 
 const NIBBLE_BITS: usize = 4;
 const RADIX: u64 = 1 << NIBBLE_BITS;
@@ -251,6 +262,11 @@ impl<'r, 'a> Hasher<'r, 'a> {
         })
     }
 
+    /// The nibbles of a constant byte of a preimage, such as a domain separator.
+    pub(super) fn constant_byte(&self, byte: u8) -> Word<NIBBLES_PER_BYTE> {
+        self.constant(u64::from(byte))
+    }
+
     pub(super) fn assign_preimage(&mut self, preimage: &[Value<u8>]) -> Result<Vec<Cell>, Error> {
         self.assign_nibbles("preimage nibble", preimage)
     }
@@ -377,13 +393,15 @@ impl<'r, 'a> Hasher<'r, 'a> {
                 let previous = &high[(i + N - 1) % N];
                 previous.copy_advice(|| "incoming high bit", self.region, self.config.aux, row)?;
                 self.config.rotate.enable(self.region, row)?;
-                let value = digit(&xor[i]) * Value::known(2) + digit(previous)
-                    - digit(&high[i]) * Value::known(RADIX);
+                // Subtract in the field, as the gate does. The difference is
+                // negative when a test lies about the high bit of this nibble.
+                let value = (digit(&xor[i]) * Value::known(2) + digit(previous)).map(Fp::from)
+                    - (digit(&high[i]) * Value::known(RADIX)).map(Fp::from);
                 rotated.push(self.region.witness(
                     || "rotated nibble",
                     self.config.rotated,
                     row,
-                    || value.map(Fp::from),
+                    || value,
                 )?);
             }
             // A left rotation by one bit followed by a whole-nibble
@@ -446,7 +464,8 @@ impl<'r, 'a> Hasher<'r, 'a> {
         Ok(())
     }
 
-    fn pack<const N: usize>(&mut self, word: &Word<N>) -> Result<Cell, Error> {
+    /// Pack little-endian nibbles into the word that they encode.
+    pub(super) fn pack<const N: usize>(&mut self, word: &Word<N>) -> Result<Cell, Error> {
         let mut acc = self.constants[0].copy_advice(
             || "initial packed word",
             self.region,
@@ -503,165 +522,4 @@ impl<'r, 'a> Hasher<'r, 'a> {
 
 fn digit(cell: &Cell) -> Value<u64> {
     cell.value().map(|value| u64::from(value.to_repr()[0]))
-}
-
-impl HashConfig {
-    /// Return the word encoding used in the QR hash and its reduced blinder.
-    pub(super) fn note_hash_limbs(
-        &self,
-        reduction: &ReductionConfig,
-        mut layouter: impl Layouter<Fp>,
-        preimage: &[Value<u8>; PREIMAGE_BYTES],
-    ) -> Result<(Vec<Cell>, Vec<Cell>), Error> {
-        let (digest, psi_digest, note_words) = layouter.assign_region(
-            || "ZIP 2005 BLAKE2b",
-            |mut region| {
-                let mut hasher = Hasher::new(self, &mut region)?;
-                let note = [
-                    &hasher.assign_preimage(&preimage[..DOMAIN_OFFSET])?[..],
-                    &hasher.constant::<NIBBLES>(u64::from(ZIP2005_ORCHARD_QR_RCM_DOMAIN_SEPARATOR))
-                        [..NIBBLES_PER_BYTE],
-                    &hasher.assign_preimage(&preimage[DOMAIN_OFFSET + 1..])?[..],
-                ]
-                .concat();
-                let domain = DOMAIN_OFFSET * NIBBLES_PER_BYTE;
-                let rho = RHO_OFFSET * NIBBLES_PER_BYTE;
-                let psi = PSI_OFFSET * NIBBLES_PER_BYTE;
-                let psi_preimage = [
-                    &note[..domain],
-                    &hasher.constant::<NIBBLES>(PSI_DOMAIN)[..NIBBLES_PER_BYTE],
-                    &note[rho..psi],
-                ]
-                .concat();
-                let psi_digest = hasher.hash(&psi_preimage)?;
-                let note_words = note[domain + NIBBLES_PER_BYTE..]
-                    .as_chunks::<NIBBLES>()
-                    .0
-                    .iter()
-                    .map(|word| hasher.pack(word))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let digest = hasher.hash(&note)?;
-                Ok((digest, psi_digest, note_words))
-            },
-        )?;
-        let derived_psi =
-            reduction.reduce::<Fp>(layouter.namespace(|| "Pallas base reduction"), &psi_digest)?;
-        layouter.assign_region(
-            || "bind psi to the committed note",
-            |mut region| {
-                for (input, derived) in note_words[note_words.len() - derived_psi.len()..]
-                    .iter()
-                    .zip(&derived_psi)
-                {
-                    region.constrain_equal(input.cell(), derived.cell())?;
-                }
-                Ok(())
-            },
-        )?;
-        let rcm = reduction
-            .reduce::<Scalar>(layouter.namespace(|| "Pallas scalar reduction"), &digest)?;
-        Ok((note_words, rcm))
-    }
-}
-
-pub(super) fn qr_preimage(note: &crate::Note) -> [u8; PREIMAGE_BYTES] {
-    let address = note.recipient();
-    let mut bytes = Vec::with_capacity(PREIMAGE_BYTES);
-    bytes.extend_from_slice(note.rseed().as_bytes());
-    bytes.push(ZIP2005_ORCHARD_QR_RCM_DOMAIN_SEPARATOR);
-    bytes.extend_from_slice(&address.g_d().to_bytes());
-    bytes.extend_from_slice(&address.pk_d().to_bytes());
-    bytes.extend_from_slice(&note.value().inner().to_le_bytes());
-    bytes.extend_from_slice(&note.rho().to_bytes());
-    bytes.extend_from_slice(&note.rseed().psi(&note.rho()).to_repr());
-    bytes.try_into().unwrap()
-}
-
-struct QrRcmHash {
-    preimage: [Value<u8>; PREIMAGE_BYTES],
-}
-
-impl Circuit<Fp> for QrRcmHash {
-    type Config = (HashConfig, ReductionConfig);
-    type FloorPlanner = SimpleFloorPlanner;
-
-    fn without_witnesses(&self) -> Self {
-        Self {
-            preimage: [Value::unknown(); PREIMAGE_BYTES],
-        }
-    }
-
-    fn configure(meta: &mut ConstraintSystem<Fp>) -> Self::Config {
-        (
-            HashConfig::configure(meta),
-            ReductionConfig::configure(meta),
-        )
-    }
-
-    fn synthesize(
-        &self,
-        (config, reduction): Self::Config,
-        mut layouter: impl Layouter<Fp>,
-    ) -> Result<(), Error> {
-        config.load_table(&mut layouter)?;
-        let (_, rcm) = config.note_hash_limbs(
-            &reduction,
-            layouter.namespace(|| "QR note hash"),
-            &self.preimage,
-        )?;
-        for (index, word) in rcm.iter().enumerate() {
-            layouter.constrain_instance(word.cell(), config.instance, index)?;
-        }
-        Ok(())
-    }
-}
-
-mod tests {
-    use proptest::prelude::*;
-
-    use super::*;
-    use crate::{builder::testing::arb_spendable_note, value::NoteValue, NoteVersion};
-    use ff::FromUniformBytes;
-    use halo2_proofs::dev::MockProver;
-
-    const ROW_LOG: u32 = 16;
-    const CASES: u32 = 1;
-    const NOTE_AMOUNT: u64 = 9;
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(CASES))]
-
-        #[test]
-        fn matches_the_v3_note_implementation(
-            (_, note, _, _) in arb_spendable_note(NoteValue::from_raw(NOTE_AMOUNT), NoteVersion::V3),
-        ) {
-            let address = note.recipient();
-            let g_d = address.g_d();
-            let pk_d = address.pk_d().inner();
-            let psi = note.rseed().psi(&note.rho());
-            let bytes = qr_preimage(&note);
-            let hash = blake2b_simd::Params::new().personal(PRF_EXPAND_PERSONALIZATION).hash(&bytes);
-            let scalar = Scalar::from_uniform_bytes(hash.as_array());
-            let expected = note.rseed().rcm_v3(
-                &note.rho(), &g_d, &pk_d, note.value().inner(), &psi,
-            );
-            prop_assert_eq!(scalar.to_repr(), expected.inner().to_repr());
-            let fields = |scalar: Scalar| {
-                scalar.to_repr().as_chunks::<WORD_BYTES>().0.iter()
-                    .map(|word| Fp::from(u64::from_le_bytes(*word)))
-                    .collect::<Vec<_>>()
-            };
-            let circuit = QrRcmHash { preimage: bytes.map(Value::known) };
-            MockProver::run(ROW_LOG, &circuit, vec![fields(scalar)]).unwrap().assert_satisfied();
-
-            // The new rcm corresponds to a changed preimage but the psi
-            // field is inconsistent with the unchanged rseed and rho.
-            let mut bytes = bytes;
-            bytes[PSI_OFFSET] ^= 1;
-            let hash = blake2b_simd::Params::new().personal(PRF_EXPAND_PERSONALIZATION).hash(&bytes);
-            let inconsistent_psi = QrRcmHash { preimage: bytes.map(Value::known) };
-            let changed = MockProver::run(ROW_LOG, &inconsistent_psi, vec![fields(Scalar::from_uniform_bytes(hash.as_array()))]).unwrap();
-            prop_assert!(changed.verify().is_err());
-        }
-    }
 }

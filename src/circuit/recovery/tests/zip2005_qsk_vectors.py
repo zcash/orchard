@@ -2,10 +2,10 @@
 
 The script uses hashlib's BLAKE2b and its own single-chunk BLAKE3, so the
 values do not depend on the Rust crate. `matches_independent_qsk_vectors` in
-`src/recovery/mod.rs` pins them. Each input is sk with the ak and nk encodings
-of its full viewing key. These are not official test vectors.
+`native.rs` pins them. Each input is sk with the ak and nk encodings of its
+full viewing key. These are not official test vectors.
 
-    python3 crates/ironwood-fri/tests/zip2005_qsk_vectors.py
+    python3 src/circuit/recovery/tests/zip2005_qsk_vectors.py
 """
 import hashlib
 

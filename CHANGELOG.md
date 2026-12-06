@@ -26,6 +26,9 @@ and this project adheres to Rust's notion of
 - `orchard::bundle::BatchError::SighashCountMismatch`
 - `orchard::value::ValueCommitment::derive_public`, a variable-time commitment
   constructor for public values with a zero trapdoor.
+- The `recovery-circuit` feature flag, enabling `halo2_proofs/unstable-plonk-fri`.
+  It gates a test-only model of the ZIP 2005 recovery circuit, the
+  IronwoodJoinSplit statement, and adds no public API.
 
 ### Changed
 - `bundle::Authorization` requires an `Anchor` associated type. Complete states

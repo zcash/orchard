@@ -70,9 +70,6 @@ mod note_commit;
 #[cfg(feature = "unstable-voting-circuits")]
 pub mod note_commit;
 
-#[cfg(test)]
-mod recovery;
-
 pub use crate::Proof;
 
 /// Size of the Orchard circuit.
@@ -1416,6 +1413,9 @@ impl Proof {
 
 #[cfg(all(test, feature = "verifier-fingerprint"))]
 mod fingerprint;
+
+#[cfg(all(test, feature = "recovery-circuit"))]
+mod recovery;
 
 #[cfg(test)]
 mod benchmark;

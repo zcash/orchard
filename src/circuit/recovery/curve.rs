@@ -1,4 +1,9 @@
-//! Complete point operations for commitments reconstructed during recovery.
+//! Sinsemilla and scalar multiplication over complete point addition.
+//!
+//! The statement specifies complete addition for every curve operation, so this chip
+//! adds with the complete addition of `EccChip` alone. It witnesses each Sinsemilla
+//! generator and each multiple of a base that a bit of the scalar selects, binds the
+//! witnessed point with a lookup or a gate, and adds it to an accumulator.
 
 use alloc::vec::Vec;
 
@@ -65,7 +70,7 @@ impl CompleteCurve {
                     let result = meta.query_advice(result, Rotation::cur());
                     q.clone() * (result - bit.clone() * meta.query_fixed(base))
                 })
-                .collect::<alloc::vec::Vec<_>>()
+                .collect::<Vec<_>>()
         });
         let pack = meta.selector();
         let lookup = meta.complex_selector();

@@ -1,7 +1,7 @@
 //! Pinned circuit description and FRI proof.
 
 use alloc::vec::Vec;
-use std::{fs, path::PathBuf, println};
+use std::{fs, println, time::Instant};
 
 use ff::{Field, PrimeField};
 use halo2_proofs::{
@@ -9,11 +9,11 @@ use halo2_proofs::{
     plonk::fri::{FriParameters, LookupArgument, ReferenceKey, ReferenceProof},
 };
 
-use crate::circuit::recovery::{
-    payment::DIGEST_WORDS, Fp, COMMITMENT_ROW, FIELD_BYTES, NULLIFIER_ROW, PRIMARY_LEN, ROOT_ROW,
-    ROW_LOG,
+use super::super::{
+    Fp, BALANCE_COLUMN, COMMITMENT_ROW, FIELD_BYTES, NULLIFIER_ROW, PRIMARY_COLUMN, PRIMARY_LEN,
+    PUBLIC_IN_ROW, PUBLIC_OUT_ROW, PUBLIC_VALUES, ROOT_ROW, ROW_LOG, SIGHASH_COLUMN, SIGHASH_WORDS,
+    SIGHASH_WORD_BYTES,
 };
-
 use super::join_split_fixture;
 
 // Parameters used by the pinned k = 16 proof.
@@ -25,9 +25,14 @@ const DEGREE_HEADROOM: u32 = 512;
 const COLUMN_MASK_LEN: usize = 256;
 const QUOTIENT_MASK_LEN: usize = 128;
 
-struct RecoveryKey(ReferenceKey);
+// The pinned fixtures, next to those of the Action circuit.
+const DESCRIPTION_PATH: &str = "src/circuit_data/circuit_description_ironwood_recovery";
+const PROOF_PATH: &str = "src/circuit_data/circuit_proof_test_case_ironwood_recovery.bin";
 
-impl RecoveryKey {
+/// A reference key for the join-split that accepts only well-formed public inputs.
+struct JoinSplitKey(ReferenceKey);
+
+impl JoinSplitKey {
     fn from_fixture(fixture: &MockProver<Fp>) -> Option<Self> {
         let params = FriParameters::from_bounds(
             (1 << ROW_LOG) + DEGREE_HEADROOM,
@@ -73,13 +78,17 @@ impl RecoveryKey {
     }
 }
 
+/// Whether the instance columns have the shape of the statement, with every word of
+/// `SigHash` and every public value in its range.
 fn accepts_instances(instances: &[Vec<Fp>]) -> bool {
-    let [primary, digest, public_values] = instances else {
+    // In the order of `PRIMARY_COLUMN`, `SIGHASH_COLUMN` and `BALANCE_COLUMN`.
+    let [primary, sighash, public_values] = instances else {
         return false;
     };
-    [primary.len(), digest.len(), public_values.len()] == [PRIMARY_LEN, DIGEST_WORDS, 2]
-        && digest.iter().all(|word| {
-            word.to_repr()[size_of::<u128>()..]
+    [primary.len(), sighash.len(), public_values.len()]
+        == [PRIMARY_LEN, SIGHASH_WORDS, PUBLIC_VALUES]
+        && sighash.iter().all(|word| {
+            word.to_repr()[SIGHASH_WORD_BYTES..]
                 .iter()
                 .all(|&byte| byte == 0)
         })
@@ -97,10 +106,41 @@ fn fixture() -> (MockProver<Fp>, Vec<Vec<Fp>>) {
     (fixture, instances)
 }
 
+/// Prove the fixture, and write the circuit description and the proof test case.
+fn write_test_case(key: &JoinSplitKey, fixture: MockProver<Fp>, instances: &[Vec<Fp>]) {
+    let start = Instant::now();
+    let proof = key.prove_fixture(&fixture, instances).unwrap();
+    println!("join_split proving_ms={}", start.elapsed().as_millis());
+    drop(fixture);
+    let start = Instant::now();
+    assert!(key.verify(instances, &proof));
+    println!("join_split verification_ms={}", start.elapsed().as_millis());
+
+    fs::write(DESCRIPTION_PATH, key.circuit_description())
+        .expect("should be able to write new circuit description");
+    let bytes = proof.to_bytes();
+    let mut case = Vec::new();
+    for field in instances.iter().flatten() {
+        case.extend_from_slice(field.to_repr().as_ref());
+    }
+    case.extend_from_slice(&bytes);
+    fs::write(PROOF_PATH, case).expect("should be able to write new proof");
+    println!("recovery proof_bytes={}", bytes.len());
+}
+
 #[test]
 fn stored_join_split_proof_verifies() {
     let (fixture, instances) = fixture();
-    let key = RecoveryKey::from_fixture(&fixture).unwrap();
+    let key = JoinSplitKey::from_fixture(&fixture).unwrap();
+    // Set ORCHARD_CIRCUIT_TEST_GENERATE_NEW_PROOF to regenerate the pinned circuit
+    // description and proof, as for the Action circuit. Proving takes minutes in a
+    // debug build, so regenerate with `--release`.
+    if std::env::var_os("ORCHARD_CIRCUIT_TEST_GENERATE_NEW_PROOF").is_some() {
+        write_test_case(&key, fixture, &instances);
+        // Regeneration only writes the fixtures; the non-generate run below embeds and
+        // verifies them.
+        return;
+    }
     drop(fixture);
     assert_eq!(
         key.circuit_description(),
@@ -131,71 +171,28 @@ fn stored_join_split_proof_verifies() {
     assert!(key.read_proof(&canonical, &padded).is_none());
 
     for (column, row) in [
-        (0, ROOT_ROW),
-        (0, NULLIFIER_ROW),
-        (0, NULLIFIER_ROW + 1),
-        (0, COMMITMENT_ROW),
-        (0, COMMITMENT_ROW + 1),
-        (1, 0),
-        (2, 0),
-        (2, 1),
+        (PRIMARY_COLUMN, ROOT_ROW),
+        (PRIMARY_COLUMN, NULLIFIER_ROW),
+        (PRIMARY_COLUMN, NULLIFIER_ROW + 1),
+        (PRIMARY_COLUMN, COMMITMENT_ROW),
+        (PRIMARY_COLUMN, COMMITMENT_ROW + 1),
+        (SIGHASH_COLUMN, 0),
+        (BALANCE_COLUMN, PUBLIC_IN_ROW),
+        (BALANCE_COLUMN, PUBLIC_OUT_ROW),
     ] {
         let mut changed = canonical.clone();
         changed[column][row] += Fp::ONE;
         assert!(!key.verify(&changed, &proof), "column {column}, row {row}");
     }
 
-    let mut missing_digest = canonical.clone();
-    missing_digest[1].clear();
+    let mut missing_sighash = canonical.clone();
+    missing_sighash[SIGHASH_COLUMN].clear();
     let mut missing_public_amount = canonical.clone();
-    missing_public_amount[2].pop();
-    let mut oversized_digest = canonical.clone();
-    oversized_digest[1][0] = Fp::from_u128(u128::MAX) + Fp::ONE;
-    for malformed in [missing_digest, missing_public_amount, oversized_digest] {
+    missing_public_amount[BALANCE_COLUMN].pop();
+    let mut oversized_sighash = canonical.clone();
+    oversized_sighash[SIGHASH_COLUMN][0] = Fp::from_u128(u128::MAX) + Fp::ONE;
+    for malformed in [missing_sighash, missing_public_amount, oversized_sighash] {
         assert!(key.read_proof(&malformed, encoded_proof).is_none());
         assert!(!key.verify(&malformed, &proof));
     }
-}
-
-#[test]
-#[ignore = "regenerates the pinned JoinSplit fixture in release mode"]
-fn write_join_split_proof_fixture() {
-    let (fixture, instances) = fixture();
-    let key = RecoveryKey::from_fixture(&fixture).unwrap();
-    let start = std::time::Instant::now();
-    let proof = key.prove_fixture(&fixture, &instances).unwrap();
-    println!(
-        "join_split proving_ms={:.0}",
-        start.elapsed().as_secs_f64() * 1_000.0
-    );
-    drop(fixture);
-    let start = std::time::Instant::now();
-    assert!(key.verify(&instances, &proof));
-    println!(
-        "join_split verification_ms={:.0}",
-        start.elapsed().as_secs_f64() * 1_000.0
-    );
-    let directory = std::env::var_os("IRONWOOD_FRI_FIXTURE_DIR").map_or_else(
-        || std::env::temp_dir().join("ironwood-fri-generated"),
-        PathBuf::from,
-    );
-    fs::create_dir_all(&directory).unwrap();
-    fs::write(
-        directory.join("circuit_description_ironwood_recovery"),
-        key.circuit_description(),
-    )
-    .unwrap();
-
-    let bytes = proof.to_bytes();
-    let mut case = Vec::new();
-    for field in instances.iter().flatten() {
-        case.extend_from_slice(field.to_repr().as_ref());
-    }
-    case.extend_from_slice(&bytes);
-    fs::write(
-        directory.join("circuit_proof_test_case_ironwood_recovery.bin"),
-        case,
-    )
-    .unwrap();
-    println!("recovery proof_bytes={}", bytes.len());
 }

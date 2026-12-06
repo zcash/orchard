@@ -13,13 +13,12 @@ use halo2_proofs::{
 
 use super::{
     blake2b::DIGEST_WORDS,
+    le_words,
     witness::{self, Witness},
-    Cell, Fp, FIELD_BYTES, WORD_BYTES,
+    Cell, Fp, FIELD_WORDS, WORD_BITS, WORD_BYTES,
 };
 
-const SCALAR_WORDS: usize = FIELD_BYTES / WORD_BYTES;
-const QUOTIENT_WORDS: usize = DIGEST_WORDS - SCALAR_WORDS + 1;
-const WORD_BITS: usize = u64::BITS as usize;
+const QUOTIENT_WORDS: usize = DIGEST_WORDS - FIELD_WORDS + 1;
 // At most four products of u64 values feed each row of the multiplication.
 const CARRY_BITS: usize = WORD_BITS + 3;
 
@@ -29,8 +28,8 @@ fn radix() -> Fp {
 
 #[derive(Clone)]
 pub(super) struct ReductionConfig {
-    terms: [Column<Advice>; SCALAR_WORDS],
-    coefficients: [Column<Fixed>; SCALAR_WORDS],
+    terms: [Column<Advice>; FIELD_WORDS],
+    coefficients: [Column<Fixed>; FIELD_WORDS],
     addend: Column<Advice>,
     target: Column<Advice>,
     carry: Column<Advice>,
@@ -47,7 +46,7 @@ pub(super) struct ReductionConfig {
 type LinearTerm<'a> = (u64, &'a Cell);
 
 struct Row<'a> {
-    terms: [Option<LinearTerm<'a>>; SCALAR_WORDS],
+    terms: [Option<LinearTerm<'a>>; FIELD_WORDS],
     addend: Option<&'a Cell>,
     target: &'a Cell,
 }
@@ -167,14 +166,14 @@ impl ReductionConfig {
         let remainder = number.as_ref().map(|number| number % &modulus);
         let complement = remainder
             .as_ref()
-            .map(|remainder| words::<SCALAR_WORDS>(&(&max - remainder)));
-        let remainder = remainder.as_ref().map(words::<SCALAR_WORDS>);
+            .map(|remainder| words::<FIELD_WORDS>(&(&max - remainder)));
+        let remainder = remainder.as_ref().map(words::<FIELD_WORDS>);
         let q = self.witness_words(&mut layouter, "quotient limb", quotient)?;
         let r = self.witness_words(&mut layouter, "remainder limb", remainder)?;
         let c = self.witness_words(&mut layouter, "complement limb", complement)?;
 
         // Digest = q * pallas_scalar_modulus + r, by radix-2^64 long multiplication.
-        let modulus_words = words::<SCALAR_WORDS>(&modulus);
+        let modulus_words = words::<FIELD_WORDS>(&modulus);
         let rows = digest
             .iter()
             .enumerate()
@@ -194,7 +193,7 @@ impl ReductionConfig {
         let max_words = layouter.assign_region(
             || "maximum scalar limbs",
             |mut region| {
-                words::<SCALAR_WORDS>(&max)
+                words::<FIELD_WORDS>(&max)
                     .into_iter()
                     .enumerate()
                     .map(|(i, word)| {
@@ -212,7 +211,7 @@ impl ReductionConfig {
             .iter()
             .enumerate()
             .map(|(i, target)| {
-                let mut terms = [None; SCALAR_WORDS];
+                let mut terms = [None; FIELD_WORDS];
                 terms[0] = Some((1, &r[i]));
                 Row {
                     terms,
@@ -231,7 +230,7 @@ impl ReductionConfig {
         mut layouter: impl Layouter<Fp>,
         limbs: &[Cell],
     ) -> Result<Cell, Error> {
-        assert_eq!(limbs.len(), SCALAR_WORDS);
+        assert_eq!(limbs.len(), FIELD_WORDS);
         layouter.assign_region(
             || "pack canonical limbs into Fp",
             |mut region| {
@@ -336,16 +335,7 @@ impl ReductionConfig {
         let limbs = self.witness_words(
             &mut layouter,
             "canonical limb",
-            value.value().map(|value| {
-                let bytes = value.to_repr();
-                core::array::from_fn::<_, SCALAR_WORDS, _>(|i| {
-                    u64::from_le_bytes(
-                        bytes[i * WORD_BYTES..(i + 1) * WORD_BYTES]
-                            .try_into()
-                            .unwrap(),
-                    )
-                })
-            }),
+            value.value().map(|value| le_words(value.to_repr())),
         )?;
         layouter.assign_region(
             || "bind canonical base field limbs",
@@ -368,7 +358,7 @@ impl ReductionConfig {
         mut layouter: impl Layouter<Fp>,
         limbs: &[Cell],
     ) -> Result<(), Error> {
-        assert_eq!(limbs.len(), SCALAR_WORDS);
+        assert_eq!(limbs.len(), FIELD_WORDS);
         let zero = layouter.assign_region(
             || "zero high limbs",
             |mut region| region.assign_advice_from_constant(|| "zero", self.target, 0, Fp::ZERO),

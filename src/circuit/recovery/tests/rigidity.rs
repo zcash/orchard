@@ -35,10 +35,11 @@ use std::{
     },
 };
 
-use crate::circuit::recovery::{
+use super::super::{
     witness::{self, Lie, Witness},
     Fp, IronwoodJoinSplit, ROW_LOG,
 };
+use super::join_split_fixture;
 use ff::{Field, PrimeField};
 use halo2_proofs::{
     circuit::{Layouter, SimpleFloorPlanner, Value},
@@ -54,8 +55,6 @@ use halo2_proofs::{
     },
     poly::Rotation,
 };
-
-use super::join_split_fixture;
 
 /// The region in which `halo2_gadgets` assigns its complete addition.
 const ADDITION_REGION: &str = "complete point addition";

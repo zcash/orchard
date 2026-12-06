@@ -20,13 +20,10 @@ use halo2_proofs::{
     poly::Rotation,
 };
 
-use super::{witness::Witness, Cell, Fp};
+use super::{witness::Witness, Cell, Fp, PUBLIC_IN_ROW, PUBLIC_OUT_ROW, SIGHASH_WORDS};
 
 const WIDTH: usize = 3;
 const RATE: usize = 2;
-
-/// The fixture models a 256-bit transaction digest as two 128-bit Fp words.
-pub(super) const DIGEST_WORDS: usize = 2;
 
 #[derive(Clone)]
 pub(super) struct Config {
@@ -81,7 +78,7 @@ impl Config {
         layouter.assign_region(
             || "transaction digest",
             |mut region| {
-                for row in 0..DIGEST_WORDS {
+                for row in 0..SIGHASH_WORDS {
                     region.assign_advice_from_instance(
                         || "transaction digest word",
                         self.public,
@@ -182,8 +179,6 @@ impl Config {
 
 /// Two-bit windows exactly divide the Orchard note value width.
 const WINDOW_BITS: usize = 2;
-const PUBLIC_IN: usize = 0;
-const PUBLIC_OUT: usize = 1;
 
 #[derive(Clone, Debug)]
 pub(super) struct BalanceConfig {
@@ -243,14 +238,14 @@ impl BalanceConfig {
                 let public_in = region.assign_advice_from_instance(
                     || "public value in",
                     self.balance,
-                    PUBLIC_IN,
+                    PUBLIC_IN_ROW,
                     self.input,
                     0,
                 )?;
                 let public_out = region.assign_advice_from_instance(
                     || "public value out",
                     self.balance,
-                    PUBLIC_OUT,
+                    PUBLIC_OUT_ROW,
                     self.output,
                     0,
                 )?;
@@ -311,7 +306,8 @@ fn copy_or_zero(
     }
 }
 
-mod balance_tests {
+#[cfg(test)]
+mod tests {
     use super::*;
     use crate::value::NoteValue;
     use ff::PrimeField;
@@ -351,8 +347,8 @@ mod balance_tests {
 
         fn without_witnesses(&self) -> Self {
             Self {
-                inputs: alloc::vec![Value::unknown(); self.inputs.len()],
-                outputs: alloc::vec![Value::unknown(); self.outputs.len()],
+                inputs: vec![Value::unknown(); self.inputs.len()],
+                outputs: vec![Value::unknown(); self.outputs.len()],
             }
         }
 
@@ -411,23 +407,15 @@ mod balance_tests {
     }
 
     fn public_values(input: u64, output: u64) -> Vec<Vec<Fp>> {
-        alloc::vec![alloc::vec![Fp::from(input), Fp::from(output)]]
+        vec![vec![Fp::from(input), Fp::from(output)]]
     }
 
     #[test]
     fn constrains_unsigned_values_and_public_balance() {
         let value = NoteValue::from_raw(INPUT_AMOUNT);
         for (inputs, outputs, public) in [
-            (
-                alloc::vec![value],
-                alloc::vec![],
-                public_values(0, INPUT_AMOUNT),
-            ),
-            (
-                alloc::vec![],
-                alloc::vec![value],
-                public_values(INPUT_AMOUNT, 0),
-            ),
+            (vec![value], vec![], public_values(0, INPUT_AMOUNT)),
+            (vec![], vec![value], public_values(INPUT_AMOUNT, 0)),
         ] {
             let fixture = BalanceFixture::new(&inputs, &outputs);
             MockProver::run(ROW_LOG, &fixture, public)
@@ -438,15 +426,15 @@ mod balance_tests {
         let empty = BalanceFixture::new(&[], &[]);
         let too_large = Fp::from_u128(1u128 << L_VALUE);
         for invalid in [-Fp::ONE, too_large] {
-            let instances = alloc::vec![alloc::vec![invalid, invalid]];
+            let instances = vec![vec![invalid, invalid]];
             assert!(MockProver::run(ROW_LOG, &empty, instances)
                 .unwrap()
                 .verify()
                 .is_err());
 
             let fixture = BalanceFixture {
-                inputs: alloc::vec![Value::known(invalid)],
-                outputs: alloc::vec![Value::known(invalid)],
+                inputs: vec![Value::known(invalid)],
+                outputs: vec![Value::known(invalid)],
             };
             assert!(MockProver::run(ROW_LOG, &fixture, public_values(0, 0))
                 .unwrap()
