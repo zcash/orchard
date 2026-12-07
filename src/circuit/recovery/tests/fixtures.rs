@@ -7,23 +7,15 @@ use crate::constants::L_VALUE;
 use ff::{Field, PrimeField};
 use halo2_proofs::{
     dev::MockProver,
-    plonk::fri::{FriParameters, LookupArgument, ReferenceKey, ReferenceProof},
+    plonk::fri::{ReferenceKey, ReferenceProof},
 };
 
 use super::super::{
-    Fp, BALANCE_COLUMN, BALANCE_ROW, COMMITMENT_ROW, FIELD_BYTES, NULLIFIER_ROW, PRIMARY_COLUMN,
-    PRIMARY_LEN, ROOT_ROW, ROW_LOG, SIGHASH_COLUMN, SIGHASH_WORDS, SIGHASH_WORD_BYTES,
+    proof::reference_key_from_fixture, Fp, BALANCE_COLUMN, BALANCE_ROW, COMMITMENT_ROW,
+    FIELD_BYTES, NULLIFIER_ROW, PRIMARY_COLUMN, PRIMARY_LEN, ROOT_ROW, ROW_LOG, SIGHASH_COLUMN,
+    SIGHASH_WORDS, SIGHASH_WORD_BYTES,
 };
 use super::join_split_fixture;
-
-// Parameters used by the pinned k = 16 proof.
-const BLOWUP_LOG: u32 = 6;
-const QUERIES: usize = 37;
-const GRINDING_BITS: u32 = 20;
-const FOLDS: u32 = 3;
-const DEGREE_HEADROOM: u32 = 512;
-const COLUMN_MASK_LEN: usize = 256;
-const QUOTIENT_MASK_LEN: usize = 128;
 
 // The pinned fixtures, next to those of the Action circuit.
 const DESCRIPTION_PATH: &str = "src/circuit_data/circuit_description_ironwood_recovery";
@@ -34,21 +26,7 @@ struct JoinSplitKey(ReferenceKey);
 
 impl JoinSplitKey {
     fn from_fixture(fixture: &MockProver<Fp>) -> Option<Self> {
-        let params = FriParameters::from_bounds(
-            (1 << ROW_LOG) + DEGREE_HEADROOM,
-            ROW_LOG + BLOWUP_LOG,
-            QUERIES,
-        )?
-        .with_query_grinding(GRINDING_BITS)?
-        .with_folds(FOLDS)?;
-        ReferenceKey::from_fixture(
-            fixture,
-            params,
-            COLUMN_MASK_LEN,
-            QUOTIENT_MASK_LEN,
-            LookupArgument::LogDerivative,
-        )
-        .map(Self)
+        reference_key_from_fixture(fixture).map(Self)
     }
 
     fn circuit_description(&self) -> Vec<u8> {

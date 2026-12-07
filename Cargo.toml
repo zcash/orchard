@@ -87,6 +87,7 @@ shardtree = "0.8"
 
 [target.'cfg(unix)'.dev-dependencies]
 inferno = { version = "0.11", default-features = false, features = ["multithreaded", "nameattr"] }
+libc = "0.2"
 pprof = { version = "0.15", features = ["criterion", "flamegraph"] }
 
 [lib]
@@ -101,7 +102,7 @@ unstable-voting-circuits = []
 multicore = ["halo2_proofs?/multicore"]
 dev-graph = ["halo2_proofs?/dev-graph", "image", "plotters"]
 verifier-fingerprint = ["circuit", "halo2_proofs/unstable-verifier-fingerprint"]
-recovery-circuit = ["circuit", "halo2_proofs/unstable-plonk-fri"]
+recovery-circuit = ["circuit", "halo2_proofs/unstable-plonk-fri", "test-dependencies"]
 test-dependencies = ["proptest", "rand/std", "rand/std_rng"]
 zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroize"]
 
@@ -124,6 +125,11 @@ name = "orchard_k11_prover"
 harness = false
 required-features = ["circuit"]
 
+[[bench]]
+name = "recovery"
+harness = false
+required-features = ["recovery-circuit"]
+
 [profile.release]
 debug = true
 
@@ -133,6 +139,6 @@ debug = true
 # The `recovery-circuit` tests use the PLONK-FRI backend from Halo 2 PR #1016, and the
 # recovery gadgets from Halo 2 PR #1019 stacked on it.
 [patch.crates-io]
-halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "a31b6e8e9958fd31a80a99a944f448ab9965bbcd" }
-halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "a31b6e8e9958fd31a80a99a944f448ab9965bbcd" }
-halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "a31b6e8e9958fd31a80a99a944f448ab9965bbcd" }
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "9aa1123cafc7673cd4ef52a1bedf1db78c4f67e8" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "9aa1123cafc7673cd4ef52a1bedf1db78c4f67e8" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "9aa1123cafc7673cd4ef52a1bedf1db78c4f67e8" }

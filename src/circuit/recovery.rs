@@ -60,7 +60,7 @@
 //!
 //! The pinned proof comes from the reference prover of the PLONK-FRI backend, which
 //! `halo2_proofs` provides under its `unstable-plonk-fri` feature and which proves from
-//! a `MockProver`. The module is therefore compiled for tests only, with the
+//! a `MockProver`. The module is compiled only with the experimental
 //! `recovery-circuit` feature. Its tests synthesize the circuit many times over, so run
 //! them in release mode:
 //!
@@ -106,11 +106,16 @@ use super::gadget::{
     assign_free_advice, AddInstruction,
 };
 
+mod benchmark;
+mod fixture;
 mod keys;
 mod note;
 mod payment;
 mod prf_expand;
+mod proof;
 mod tree;
+
+pub use benchmark::RecoveryBenchmarkFixture;
 
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,141 @@
+//! Deterministic JoinSplit witness shared by the pinned proof and benchmark.
+
+use crate::{
+    builder::testing::arb_spendable_note,
+    keys::{FullViewingKey, Scope},
+    note::{RandomSeed, Rho},
+    value::{NoteValue, ValueSum},
+    Note, NoteVersion,
+};
+use ff::Field;
+use group::Curve;
+use halo2_proofs::circuit::Value;
+use proptest::{
+    strategy::{Strategy, ValueTree},
+    test_runner::TestRunner,
+};
+
+use super::{
+    tree::{LegacyLeaf, RecoveryPath, RecoveryTree, DEPTH},
+    Fp, InputNote, Instance, IronwoodJoinSplit, OutputNote, NOTES, SIGHASH_BYTES,
+};
+
+/// Nonzero input values under the external and internal address scopes.
+pub(super) const FIXTURE_INPUTS: [u64; NOTES] = [9, 5];
+/// Output values whose sum leaves a signed net balance of one.
+pub(super) const FIXTURE_OUTPUTS: [u64; NOTES] = [7, 6];
+/// The difference between the sums of the input and output values.
+pub(super) const FIXTURE_BALANCE: i64 = 1;
+/// A fixed digest: the proof binds it through the transcript.
+const FIXTURE_SIGHASH: [u8; SIGHASH_BYTES] = [0x5a; SIGHASH_BYTES];
+
+/// The join-split of the pinned proof, with an input under each address scope.
+pub(super) fn join_split_fixture() -> (IronwoodJoinSplit, Instance) {
+    fixture_with_values(
+        FIXTURE_INPUTS,
+        FIXTURE_OUTPUTS,
+        ValueSum::from_raw(FIXTURE_BALANCE),
+    )
+}
+
+/// A join-split with the given note values and signed public balance under one
+/// spending key.
+pub(super) fn fixture_with_values(
+    inputs: [u64; NOTES],
+    outputs: [u64; NOTES],
+    value_balance: ValueSum,
+) -> (IronwoodJoinSplit, Instance) {
+    // The statement has each output take the nullifier of the input at its own index.
+    let rho_from = core::array::from_fn(|index| index);
+    fixture_with_output_rho(inputs, outputs, value_balance, rho_from)
+}
+
+/// A join-split as [`fixture_with_values`] builds it, except that output `j` takes
+/// the nullifier of input `rho_from[j]` as its `rho`. Its seed, its commitment and
+/// the public inputs follow from that `rho`.
+pub(super) fn fixture_with_output_rho(
+    inputs: [u64; NOTES],
+    outputs: [u64; NOTES],
+    value_balance: ValueSum,
+    rho_from: [usize; NOTES],
+) -> (IronwoodJoinSplit, Instance) {
+    let mut runner = TestRunner::deterministic();
+    let base = |runner: &mut TestRunner, amount| {
+        arb_spendable_note(NoteValue::from_raw(amount), NoteVersion::V3)
+            .new_tree(runner)
+            .unwrap()
+            .current()
+    };
+    let (sk, first, _, _) = base(&mut runner, inputs[0]);
+    let (_, second, _, _) = base(&mut runner, inputs[1]);
+    let fvk = FullViewingKey::from(&sk);
+    let scopes = [Scope::External, Scope::Internal];
+    let notes: [Note; NOTES] = core::array::from_fn(|index| {
+        let note = [&first, &second][index];
+        Note::from_parts(
+            fvk.address(note.recipient().diversifier(), scopes[index]),
+            note.value(),
+            note.rho(),
+            *note.rseed(),
+            NoteVersion::V3,
+        )
+        .unwrap()
+    });
+
+    let tree = RecoveryTree::build(
+        notes
+            .iter()
+            .filter(|note| note.value() != NoteValue::ZERO)
+            .map(LegacyLeaf::from),
+    )
+    .unwrap();
+    let nullifiers = notes.each_ref().map(|note| note.nullifier(&fvk));
+
+    let input_notes = core::array::from_fn(|index| {
+        let path = if inputs[index] == 0 {
+            RecoveryPath {
+                position: 0,
+                siblings: [Fp::ZERO; DEPTH],
+            }
+        } else {
+            let position = inputs[..index].iter().filter(|&&value| value != 0).count() as u32;
+            tree.path(position).unwrap()
+        };
+        InputNote {
+            note: Value::known(notes[index]),
+            g_d: Value::known(notes[index].recipient().g_d().to_affine()),
+            path: Value::known(path),
+            scope: Value::known(scopes[index]),
+        }
+    });
+    let notes_out: [Note; NOTES] = core::array::from_fn(|index| {
+        let (_, note, _, _) = base(&mut runner, outputs[index]);
+        let rho = Rho::from_nf_old(nullifiers[rho_from[index]]);
+        let seed = RandomSeed::from_bytes(*note.rseed().as_bytes(), &rho).unwrap();
+        Note::from_parts(note.recipient(), note.value(), rho, seed, NoteVersion::V3).unwrap()
+    });
+    let output_notes = notes_out.each_ref().map(|note| {
+        let g_d = note.recipient().g_d();
+        let pk_d = note.recipient().pk_d().inner();
+        OutputNote {
+            g_d: Value::known(g_d.to_affine()),
+            pk_d: Value::known(pk_d.to_affine()),
+            value: Value::known(note.value()),
+            rho: Value::known(note.rho()),
+            rseed: Value::known(*note.rseed()),
+        }
+    });
+    let instance = Instance {
+        anchor: tree.anchor(),
+        nullifiers,
+        commitments: notes_out.each_ref().map(|note| note.commitment().into()),
+        sighash: FIXTURE_SIGHASH,
+        value_balance,
+    };
+    let circuit = IronwoodJoinSplit {
+        sk: Value::known(sk),
+        inputs: input_notes,
+        outputs: output_notes,
+    };
+    (circuit, instance)
+}
