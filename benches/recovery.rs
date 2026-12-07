@@ -1,16 +1,11 @@
-use std::time::Duration;
+use std::time::Instant;
 
-use criterion::{black_box, criterion_group, criterion_main, Criterion, SamplingMode};
 use orchard::circuit::RecoveryBenchmarkFixture;
 
 /// Default to one Rayon worker, while allowing a caller to select more.
 const DEFAULT_RAYON_THREADS: &str = "1";
-/// Criterion's minimum sample count gives ten independent proofs per run.
+/// Number of measured proofs after one warm-up.
 const BENCHMARK_SAMPLES: usize = 10;
-/// Warm the prover with one complete proof before taking samples.
-const WARMUP_SECONDS: u64 = 1;
-/// Criterion extends this interval to fit the minimum number of slow samples.
-const MEASUREMENT_SECONDS: u64 = 15;
 
 #[cfg(target_os = "linux")]
 /// Linux reports `ru_maxrss` in KiB; convert it to bytes.
@@ -34,43 +29,39 @@ fn peak_rss_bytes() -> Option<u64> {
     }
 }
 
-fn recovery_prover(c: &mut Criterion) {
+fn main() {
     // Rayon reads this when its global pool is first built. Set it before the
     // fixture constructs or proves anything, and honor an explicit override.
     if std::env::var_os("RAYON_NUM_THREADS").is_none() {
         std::env::set_var("RAYON_NUM_THREADS", DEFAULT_RAYON_THREADS);
     }
 
-    let backend = std::env::var("ORCHARD_RECOVERY_BLAKE2B").unwrap_or_else(|_| "binary".into());
-    let fixture = match backend.as_str() {
-        "binary" => RecoveryBenchmarkFixture::build(),
-        "pallas" => RecoveryBenchmarkFixture::build_with_pallas_blake2b(),
-        _ => panic!("ORCHARD_RECOVERY_BLAKE2B must be binary or pallas"),
-    };
-    println!("recovery BLAKE2b={backend}");
-    let preflight = fixture.prove().expect("preflight proof must be produced");
-    assert!(fixture.verify(&preflight), "preflight proof must verify");
-    println!(
-        "recovery preflight proof bytes={}",
-        preflight.to_bytes().len()
-    );
-    drop(preflight);
+    let fixture = RecoveryBenchmarkFixture::build();
+    for run in 0..=BENCHMARK_SAMPLES {
+        let start = Instant::now();
+        let advice = fixture.synthesize().expect("synthesize recovery advice");
+        let synthesis_ms = start.elapsed().as_secs_f64() * 1_000.0;
 
-    let mut group = c.benchmark_group("ironwood-recovery");
-    group.sample_size(BENCHMARK_SAMPLES);
-    group.sampling_mode(SamplingMode::Flat);
-    group.warm_up_time(Duration::from_secs(WARMUP_SECONDS));
-    group.measurement_time(Duration::from_secs(MEASUREMENT_SECONDS));
-    group.bench_function("prove-joinsplit", |bencher| {
-        bencher.iter(|| black_box(fixture.prove().expect("benchmark proof must be produced")))
-    });
-    group.finish();
+        let start = Instant::now();
+        let proof = fixture.prove(&advice).expect("prove recovery").to_bytes();
+        let prove_ms = start.elapsed().as_secs_f64() * 1_000.0;
+
+        let start = Instant::now();
+        assert!(
+            fixture.decode_and_verify(&proof),
+            "recovery proof must verify"
+        );
+        let decode_verify_ms = start.elapsed().as_secs_f64() * 1_000.0;
+
+        println!(
+            "recovery run={run} bytes={} synthesis_ms={synthesis_ms:.3} prove_ms={prove_ms:.3} synthesis_prove_ms={:.3} decode_verify_ms={decode_verify_ms:.3}",
+            proof.len(),
+            synthesis_ms + prove_ms,
+        );
+    }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if let Some(peak) = peak_rss_bytes() {
         println!("recovery process peak RSS bytes={peak}");
     }
 }
-
-criterion_group!(benches, recovery_prover);
-criterion_main!(benches);
