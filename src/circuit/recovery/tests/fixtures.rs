@@ -30,10 +30,11 @@ fn read_proof(key: &Key, instances: &[Vec<Fp>], bytes: &[u8]) -> Option<Proof> {
 #[test]
 fn stored_join_split_proof_verifies() {
     let (circuit, instance) = join_split_fixture();
+    let circuit = circuit.with_blake2b::<true>();
     let instances = instance.to_halo2_instance();
     let anchor = instance.anchor.root;
     let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
-    let key = key_from_fixture(&fixture);
+    let key = key_from_fixture::<true>(&fixture);
     if std::env::var_os("ORCHARD_CIRCUIT_TEST_GENERATE_NEW_PROOF").is_some() {
         fixture.assert_satisfied();
         let start = Instant::now();

@@ -43,7 +43,9 @@
 //! complete addition for every curve operation, while the Sinsemilla chip adds
 //! incompletely, and so does scalar multiplication for most of the scalar. A note also
 //! enters as the preimage of its `rcm`, which the BLAKE2b and reduction chips constrain.
-//! Those chips assign through `halo2_gadgets::utilities::rigidity`, so that the tests
+//! The Hinoki proof checks BLAKE2b in the same binary trace as membership.
+//! The Pallas layout is also available for comparison and constraint tests.
+//! The chips assign through `halo2_gadgets::utilities::rigidity`, so that the tests
 //! can replace one assigned value and check where the constraints reject it.
 //!
 //! # What the model leaves open
@@ -177,7 +179,7 @@ struct Config {
 }
 
 impl Config {
-    fn configure(meta: &mut ConstraintSystem<Fp>) -> Self {
+    fn configure<const BINARY_BLAKE2B: bool>(meta: &mut ConstraintSystem<Fp>) -> Self {
         // Instance columns used for public inputs, in the order of `PRIMARY_COLUMN`,
         // `SIGHASH_COLUMN` and `BALANCE_COLUMN`.
         let primary = meta.instance_column();
@@ -201,6 +203,11 @@ impl Config {
         }
 
         let first_hash = Blake2bConfig::configure(meta);
+        let first_hash = if BINARY_BLAKE2B {
+            first_hash.with_binary_capture(meta)
+        } else {
+            first_hash
+        };
         let second_hash = first_hash.second_lane(meta);
         // The input lanes also run the shared key derivations. Each output
         // has its own lane for the three additional BLAKE2b compressions.
@@ -247,11 +254,21 @@ struct OutputNote {
 }
 
 /// The IronwoodJoinSplit circuit, with its private inputs.
-struct IronwoodJoinSplit {
+struct IronwoodJoinSplit<const BINARY_BLAKE2B: bool = false> {
     /// The spending key that every input is under.
     sk: Value<SpendingKey>,
     inputs: [InputNote; NOTES],
     outputs: [OutputNote; NOTES],
+}
+
+impl IronwoodJoinSplit {
+    fn with_blake2b<const BINARY_BLAKE2B: bool>(self) -> IronwoodJoinSplit<BINARY_BLAKE2B> {
+        IronwoodJoinSplit {
+            sk: self.sk,
+            inputs: self.inputs,
+            outputs: self.outputs,
+        }
+    }
 }
 
 /// Derive `nk` and the incoming viewing key of each scope from the spending key that
@@ -486,7 +503,7 @@ impl OutputNote {
     }
 }
 
-impl Circuit<Fp> for IronwoodJoinSplit {
+impl<const BINARY_BLAKE2B: bool> Circuit<Fp> for IronwoodJoinSplit<BINARY_BLAKE2B> {
     type Config = Config;
     type FloorPlanner = SimpleFloorPlanner;
 
@@ -510,7 +527,7 @@ impl Circuit<Fp> for IronwoodJoinSplit {
     }
 
     fn configure(meta: &mut ConstraintSystem<Fp>) -> Self::Config {
-        Config::configure(meta)
+        Config::configure::<BINARY_BLAKE2B>(meta)
     }
 
     fn synthesize(

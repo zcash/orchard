@@ -34,12 +34,22 @@ impl fmt::Debug for RecoveryBenchmarkFixture {
 impl RecoveryBenchmarkFixture {
     /// Synthesize and check the circuit, then prepare the compiled key.
     pub fn build() -> Self {
+        Self::build_for::<true>()
+    }
+
+    /// Prepare the same witness with the Pallas BLAKE2b constraints for comparison.
+    pub fn build_with_pallas_blake2b() -> Self {
+        Self::build_for::<false>()
+    }
+
+    fn build_for<const BINARY_BLAKE2B: bool>() -> Self {
         let (circuit, instance) = join_split_fixture();
+        let circuit = circuit.with_blake2b::<BINARY_BLAKE2B>();
         let instances = instance.to_halo2_instance();
         let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone())
             .expect("recovery fixture synthesis must succeed");
         fixture.assert_satisfied();
-        let key = key_from_fixture(&fixture);
+        let key = key_from_fixture::<BINARY_BLAKE2B>(&fixture);
         let advice = fixture
             .plonk_fixture()
             .advice()

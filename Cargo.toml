@@ -103,7 +103,7 @@ unstable-voting-circuits = []
 multicore = ["halo2_proofs?/multicore"]
 dev-graph = ["halo2_proofs?/dev-graph", "image", "plotters"]
 verifier-fingerprint = ["circuit", "halo2_proofs/unstable-verifier-fingerprint"]
-recovery-circuit = ["circuit", "dep:blake3", "halo2_proofs/unstable-plonk-bitz", "test-dependencies"]
+recovery-circuit = ["circuit", "dep:blake3", "halo2_gadgets/unstable-plonk-bitz", "test-dependencies"]
 test-dependencies = ["proptest", "rand/std", "rand/std_rng"]
 zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroize"]
 
@@ -139,6 +139,6 @@ debug = true
 
 # Halo 2 PR #1019 provides Hinoki and the recovery gadgets.
 [patch.crates-io]
-halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "d26aee9c0b35065840479d17d84d272a064c4b52" }
-halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "d26aee9c0b35065840479d17d84d272a064c4b52" }
-halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "d26aee9c0b35065840479d17d84d272a064c4b52" }
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "18967230d2dc25176cf96cd9fbcb5e33b861f1f1" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "18967230d2dc25176cf96cd9fbcb5e33b861f1f1" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "18967230d2dc25176cf96cd9fbcb5e33b861f1f1" }

@@ -37,10 +37,11 @@ fn joinsplits_inputs_from_both_address_scopes() {
 #[test]
 fn zero_value_input_can_omit_membership() {
     let (circuit, instance) = fixture_with_values([9, 0], [6, 3], ValueSum::zero());
+    let circuit = circuit.with_blake2b::<true>();
     let instances = instance.to_halo2_instance();
     let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
     fixture.assert_satisfied();
-    let key = key_from_fixture(&fixture);
+    let key = key_from_fixture::<true>(&fixture);
     let anchor = instance.anchor.root;
     let proof = key
         .prove(
@@ -56,10 +57,11 @@ fn zero_value_input_can_omit_membership() {
 #[test]
 fn rejects_wrong_membership_for_a_nonzero_input() {
     let (circuit, instance) = join_split_fixture();
+    let circuit = circuit.with_blake2b::<true>();
     let instances = instance.to_halo2_instance();
     let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
     fixture.assert_satisfied();
-    let key = key_from_fixture(&fixture);
+    let key = key_from_fixture::<true>(&fixture);
     let mut paths = paths(&circuit);
     paths[1].position ^= 1;
     let anchor = instance.anchor.root;

@@ -41,7 +41,13 @@ fn recovery_prover(c: &mut Criterion) {
         std::env::set_var("RAYON_NUM_THREADS", DEFAULT_RAYON_THREADS);
     }
 
-    let fixture = RecoveryBenchmarkFixture::build();
+    let backend = std::env::var("ORCHARD_RECOVERY_BLAKE2B").unwrap_or_else(|_| "binary".into());
+    let fixture = match backend.as_str() {
+        "binary" => RecoveryBenchmarkFixture::build(),
+        "pallas" => RecoveryBenchmarkFixture::build_with_pallas_blake2b(),
+        _ => panic!("ORCHARD_RECOVERY_BLAKE2B must be binary or pallas"),
+    };
+    println!("recovery BLAKE2b={backend}");
     let preflight = fixture.prove().expect("preflight proof must be produced");
     assert!(fixture.verify(&preflight), "preflight proof must verify");
     println!(
