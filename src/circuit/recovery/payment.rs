@@ -24,12 +24,14 @@ use super::{Cell, Fp, BALANCE_ROW};
 const WIDTH: usize = 3;
 const RATE: usize = 2;
 
+/// Region whose three cells are the input to Hinoki’s binary membership check.
+pub(super) const LEAF_REGION: &str = "BLAKE3 recovery leaf";
+
 #[derive(Clone)]
 pub(super) struct Config {
     witness: Column<Advice>,
     poseidon: Pow5Config<Fp, WIDTH, RATE>,
     swap: CondSwapConfig,
-    membership: Selector,
     pub(super) balance: BalanceConfig,
 }
 
@@ -50,20 +52,11 @@ impl Config {
             meta.enable_equality(column);
         }
         let swap = CondSwapChip::configure(meta, swap_columns);
-        let membership = meta.selector();
-        meta.create_gate("nonzero input requires membership", |meta| {
-            let q = meta.query_selector(membership);
-            let value = meta.query_advice(witness, Rotation::cur());
-            let root = meta.query_advice(witness, Rotation::next());
-            let anchor = meta.query_advice(witness, Rotation(2));
-            [q * value * (root - anchor)]
-        });
         let balance = BalanceConfig::configure(meta, balance);
         Self {
             witness,
             poseidon,
             swap,
-            membership,
             balance,
         }
     }
@@ -79,19 +72,6 @@ impl Config {
             layouter.namespace(|| "Poseidon initialization"),
         )?;
         hash.hash(layouter.namespace(|| "Poseidon hash"), message)
-    }
-
-    pub(super) fn domain(
-        &self,
-        mut layouter: impl Layouter<Fp>,
-        value: u64,
-    ) -> Result<Cell, Error> {
-        layouter.assign_region(
-            || "hash domain",
-            |mut region| {
-                region.assign_advice_from_constant(|| "domain", self.witness, 0, Fp::from(value))
-            },
-        )
     }
 
     /// Select `left` when the bit `choice` is clear and `right` when it is set.
@@ -110,48 +90,20 @@ impl Config {
         )
     }
 
-    pub(super) fn merkle_parent(
+    /// Bind the canonical BLAKE3 leaf encoding and the value that enables membership.
+    pub(super) fn bind_recovery_leaf(
         &self,
         mut layouter: impl Layouter<Fp>,
-        domain: u64,
-        child: Cell,
-        sibling: Value<Fp>,
-        is_right: Value<bool>,
-    ) -> Result<Cell, Error> {
-        let swap = CondSwapChip::construct(self.swap.clone());
-        let (left, right) = swap.swap(
-            layouter.namespace(|| "path position"),
-            (child, sibling),
-            is_right,
-        )?;
-        let domain = self.domain(layouter.namespace(|| "node domain"), domain)?;
-        self.hash(
-            layouter.namespace(|| "Merkle parent"),
-            [domain, left, right],
-        )
-    }
-
-    /// Check the computed root for every input with nonzero value.
-    pub(super) fn require_membership(
-        &self,
-        mut layouter: impl Layouter<Fp>,
+        cmx: &Cell,
+        rho: &Cell,
         value: &Cell,
-        root: &Cell,
-        anchor: (Column<Instance>, usize),
     ) -> Result<(), Error> {
         layouter.assign_region(
-            || "input membership",
+            || LEAF_REGION,
             |mut region| {
-                self.membership.enable(&mut region, 0)?;
-                value.copy_advice(|| "input value", &mut region, self.witness, 0)?;
-                root.copy_advice(|| "computed root", &mut region, self.witness, 1)?;
-                region.assign_advice_from_instance(
-                    || "public anchor",
-                    anchor.0,
-                    anchor.1,
-                    self.witness,
-                    2,
-                )?;
+                cmx.copy_advice(|| "cmx", &mut region, self.witness, 0)?;
+                rho.copy_advice(|| "rho", &mut region, self.witness, 1)?;
+                value.copy_advice(|| "note value", &mut region, self.witness, 2)?;
                 Ok(())
             },
         )
@@ -303,16 +255,15 @@ fn copy_or_zero(
 #[cfg(test)]
 mod tests {
     use super::super::encode_balance;
+    use super::super::proof::PROFILE;
     use super::*;
     use crate::value::{NoteValue, ValueSum};
     use alloc::vec::Vec;
     use ff::PrimeField;
-    use halo2_proofs::plonk::fri::{FriParameters, LookupArgument, ReferenceKey};
+    use halo2_proofs::plonk::bitz::Key;
     use halo2_proofs::{circuit::SimpleFloorPlanner, dev::MockProver, plonk::Circuit};
 
     const ROW_LOG: u32 = 9;
-    const BLOWUP_LOG: u32 = 2;
-    const QUERY_COUNT: usize = 8;
     const INPUT_AMOUNT: u64 = 9;
     const OUTPUT_AMOUNT: u64 = 4;
 
@@ -389,21 +340,17 @@ mod tests {
         let instances = public_balance(balance);
         let key_instances = public_balance(ValueSum::zero());
         let empty_shape = BalanceFixture::new(&[NoteValue::ZERO; 2], &[NoteValue::ZERO; 2]);
-        let params = FriParameters::new(ROW_LOG + 1, BLOWUP_LOG, QUERY_COUNT).unwrap();
-        let key = ReferenceKey::from_fixture(
-            &MockProver::run(ROW_LOG, &empty_shape, key_instances).unwrap(),
-            params,
-            1 << ROW_LOG,
-            1 << ROW_LOG,
-            LookupArgument::Permutation,
-        )
-        .unwrap();
+        let key_fixture = MockProver::run(ROW_LOG, &empty_shape, key_instances).unwrap();
+        key_fixture.assert_satisfied();
+        let key = Key::for_action(&key_fixture.plonk_fixture(), 1, PROFILE).unwrap();
         let proof_fixture = MockProver::run(ROW_LOG, &fixture, instances.clone()).unwrap();
-        let proof = key.prove_fixture(&proof_fixture, &instances).unwrap();
-        assert!(key.verify(&instances, &proof));
-        assert!(!key.verify(&public_balance(input - output), &proof));
+        let proof = key
+            .prove_action(&proof_fixture.plonk_fixture(), &instances)
+            .unwrap();
+        assert!(key.verify_action(&instances, &proof));
+        assert!(!key.verify_action(&public_balance(input - output), &proof));
         let opposite = ((output - input) + (output - input)).unwrap();
-        assert!(!key.verify(&public_balance(opposite), &proof));
+        assert!(!key.verify_action(&public_balance(opposite), &proof));
     }
 
     fn public_balance(balance: ValueSum) -> Vec<Vec<Fp>> {

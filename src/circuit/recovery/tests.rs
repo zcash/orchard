@@ -18,6 +18,7 @@ use super::{
         fixture_with_output_rho, fixture_with_values, join_split_fixture, FIXTURE_BALANCE,
         FIXTURE_INPUTS, FIXTURE_OUTPUTS,
     },
+    proof::{key_from_fixture, paths},
     Fp, KEY_BYTES, NOTES, NULLIFIER_ROW, PRIMARY_COLUMN, PRIMARY_LEN, ROW_LOG,
 };
 
@@ -37,23 +38,33 @@ fn joinsplits_inputs_from_both_address_scopes() {
 fn zero_value_input_can_omit_membership() {
     let (circuit, instance) = fixture_with_values([9, 0], [6, 3], ValueSum::zero());
     let instances = instance.to_halo2_instance();
-    MockProver::run(ROW_LOG, &circuit, instances)
-        .unwrap()
-        .assert_satisfied();
+    let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
+    fixture.assert_satisfied();
+    let key = key_from_fixture(&fixture);
+    let anchor = instance.anchor.root;
+    let proof = key
+        .prove(
+            &fixture.plonk_fixture(),
+            &instances,
+            anchor,
+            &paths(&circuit),
+        )
+        .unwrap();
+    assert!(key.verify(&instances, anchor, &proof));
 }
 
 #[test]
 fn rejects_wrong_membership_for_a_nonzero_input() {
-    let (mut circuit, instance) = join_split_fixture();
+    let (circuit, instance) = join_split_fixture();
     let instances = instance.to_halo2_instance();
-    circuit.inputs[1].path = circuit.inputs[1].path.clone().map(|mut path| {
-        path.position ^= 1;
-        path
-    });
-    assert!(MockProver::run(ROW_LOG, &circuit, instances)
-        .unwrap()
-        .verify()
-        .is_err());
+    let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
+    fixture.assert_satisfied();
+    let key = key_from_fixture(&fixture);
+    let mut paths = paths(&circuit);
+    paths[1].position ^= 1;
+    let anchor = instance.anchor.root;
+    let result = key.prove(&fixture.plonk_fixture(), &instances, anchor, &paths);
+    assert!(result.is_err() || !key.verify(&instances, anchor, &result.unwrap()));
 }
 
 /// Whether the witness satisfies every gate and every lookup, and breaks a copy
@@ -116,19 +127,13 @@ fn rejects_wrong_scope_and_requires_the_same_key_for_both_inputs() {
 fn rejects_each_changed_primary_input() {
     let (circuit, instance) = join_split_fixture();
     let mut instances = instance.to_halo2_instance();
-    for public in &mut instances[PRIMARY_COLUMN] {
+    for public in &mut instances[PRIMARY_COLUMN][NULLIFIER_ROW..] {
         *public += Fp::ONE;
     }
     let failures = MockProver::run(ROW_LOG, &circuit, instances)
         .unwrap()
         .verify()
         .unwrap_err();
-    // The anchor is assigned from its public input, so its copy holds and the
-    // membership gate of each input, which both have value, reads the changed anchor.
-    let gates = failures
-        .iter()
-        .filter(|failure| matches!(failure, VerifyFailure::ConstraintNotSatisfied { .. }));
-    assert_eq!(gates.count(), NOTES);
     // A changed nullifier or commitment breaks the copy that ties it to the circuit.
     for row in NULLIFIER_ROW..PRIMARY_LEN {
         let copy = VerifyFailure::Permutation {
@@ -173,8 +178,7 @@ fn rejects_an_output_value_that_does_not_match_its_commitment() {
     const VALUE_INCREASE: u64 = 1;
     for (index, &value) in FIXTURE_OUTPUTS.iter().enumerate() {
         let (mut circuit, mut instance) = join_split_fixture();
-        circuit.outputs[index].value =
-            Value::known(NoteValue::from_raw(value + VALUE_INCREASE));
+        circuit.outputs[index].value = Value::known(NoteValue::from_raw(value + VALUE_INCREASE));
         // Keep the public balance consistent with the changed value, so only
         // the fixed output commitment can reject it.
         instance.value_balance = ValueSum::from_raw(FIXTURE_BALANCE - VALUE_INCREASE as i64);

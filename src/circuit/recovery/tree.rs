@@ -1,12 +1,9 @@
-//! The rehashed Ironwood note commitment tree that the recovery circuit opens.
-//!
-//! ZIP 2005 leaves the hash of this tree open. Poseidon is a placeholder for it:
-//! constraining BLAKE3 over a prime field took about half of the circuit. A leaf hashes
-//! the extracted commitment of a note with its `rho`.
+//! The BLAKE3 tree that the recovery proof opens. A leaf hashes the canonical
+//! encoding of a note’s extracted commitment and rho. Each internal level
+//! uses its own derive-key context.
 
 use alloc::vec::Vec;
-use ff::Field;
-use halo2_gadgets::poseidon::primitives::{ConstantLength, Hash, P128Pow5T3};
+use halo2_proofs::plonk::bitz::{leaf_digest, parent, Digest, Witness, EMPTY_CONTEXT};
 
 use crate::{
     constants::MERKLE_DEPTH_ORCHARD,
@@ -14,12 +11,9 @@ use crate::{
     Note,
 };
 
-use super::Fp;
+use super::FIELD_BYTES;
 
-// Domain tags for leaves, empty leaves, and the first internal level.
-pub(super) const LEGACY_LEAF_DOMAIN: u64 = 5;
-const LEGACY_EMPTY_DOMAIN: u64 = 6;
-pub(super) const LEGACY_NODE_DOMAIN: u64 = 7;
+pub(super) type RecoveryPath = Witness;
 
 /// The rehashed tree has the depth of the Orchard note commitment tree.
 pub(super) const DEPTH: usize = MERKLE_DEPTH_ORCHARD;
@@ -41,27 +35,24 @@ impl From<&Note> for LegacyLeaf {
 }
 
 impl LegacyLeaf {
-    fn digest(self) -> Fp {
-        tree_hash(LEGACY_LEAF_DOMAIN, self.cmx.inner(), self.rho.into_inner())
+    pub(super) fn encoded(self) -> [u8; 2 * FIELD_BYTES] {
+        let mut encoded = [0; 2 * FIELD_BYTES];
+        encoded[..FIELD_BYTES].copy_from_slice(&self.cmx.to_bytes());
+        encoded[FIELD_BYTES..].copy_from_slice(&self.rho.to_bytes());
+        encoded
     }
 }
 
 /// The root of the rehashed tree, which the join-split takes as its anchor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RecoveryAnchor {
-    pub(super) root: Fp,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct RecoveryPath {
-    pub(super) position: u32,
-    pub(super) siblings: [Fp; DEPTH],
+    pub(super) root: Digest,
 }
 
 /// Retain populated nodes so fixtures can construct Merkle paths.
 pub(super) struct RecoveryTree {
-    levels: Vec<Vec<Fp>>,
-    empty: [Fp; DEPTH + 1],
+    levels: Vec<Vec<Digest>>,
+    empty: [Digest; DEPTH + 1],
 }
 
 impl RecoveryTree {
@@ -72,11 +63,11 @@ impl RecoveryTree {
             if first.len() as u64 == CAPACITY {
                 return None;
             }
-            first.push(leaf.digest());
+            first.push(leaf_digest(&leaf.encoded()));
         }
 
-        let mut empty = [Fp::ZERO; DEPTH + 1];
-        empty[0] = tree_hash(LEGACY_EMPTY_DOMAIN, Fp::ZERO, Fp::ZERO);
+        let mut empty = [Digest::default(); DEPTH + 1];
+        empty[0] = blake3::derive_key(EMPTY_CONTEXT, &[]);
         let mut levels = Vec::with_capacity(DEPTH + 1);
         levels.push(first);
         for level in 0..DEPTH {
@@ -99,7 +90,7 @@ impl RecoveryTree {
         }
     }
 
-    pub(super) fn path(&self, position: u32) -> Option<RecoveryPath> {
+    pub(super) fn path(&self, position: u32, leaf: LegacyLeaf) -> Option<RecoveryPath> {
         let index = position as usize;
         if index >= self.levels[0].len() {
             return None;
@@ -111,14 +102,10 @@ impl RecoveryTree {
                 .copied()
                 .unwrap_or(self.empty[level])
         });
-        Some(RecoveryPath { position, siblings })
+        Some(RecoveryPath {
+            leaf: leaf.encoded(),
+            position,
+            siblings,
+        })
     }
-}
-
-fn parent(level: usize, left: Fp, right: Fp) -> Fp {
-    tree_hash(LEGACY_NODE_DOMAIN + level as u64, left, right)
-}
-
-fn tree_hash(domain: u64, left: Fp, right: Fp) -> Fp {
-    Hash::<Fp, P128Pow5T3, ConstantLength<3>, 3, 2>::init().hash([Fp::from(domain), left, right])
 }

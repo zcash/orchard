@@ -7,7 +7,6 @@ use crate::{
     value::{NoteValue, ValueSum},
     Note, NoteVersion,
 };
-use ff::Field;
 use group::Curve;
 use halo2_proofs::circuit::Value;
 use proptest::{
@@ -17,7 +16,7 @@ use proptest::{
 
 use super::{
     tree::{LegacyLeaf, RecoveryPath, RecoveryTree, DEPTH},
-    Fp, InputNote, Instance, IronwoodJoinSplit, OutputNote, NOTES, SIGHASH_BYTES,
+    InputNote, Instance, IronwoodJoinSplit, OutputNote, FIELD_BYTES, NOTES, SIGHASH_BYTES,
 };
 
 /// Nonzero input values under the external and internal address scopes.
@@ -92,19 +91,21 @@ pub(super) fn fixture_with_output_rho(
     let nullifiers = notes.each_ref().map(|note| note.nullifier(&fvk));
 
     let input_notes = core::array::from_fn(|index| {
+        let leaf = LegacyLeaf::from(&notes[index]);
         let path = if inputs[index] == 0 {
             RecoveryPath {
                 position: 0,
-                siblings: [Fp::ZERO; DEPTH],
+                siblings: [[0; FIELD_BYTES]; DEPTH],
+                leaf: leaf.encoded(),
             }
         } else {
             let position = inputs[..index].iter().filter(|&&value| value != 0).count() as u32;
-            tree.path(position).unwrap()
+            tree.path(position, leaf).unwrap()
         };
         InputNote {
             note: Value::known(notes[index]),
             g_d: Value::known(notes[index].recipient().g_d().to_affine()),
-            path: Value::known(path),
+            path: Some(path),
             scope: Value::known(scopes[index]),
         }
     });

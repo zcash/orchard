@@ -50,17 +50,17 @@
 //!
 //! - It covers the keys that derive `rivk` from `sk`. The `qsk` branch of ZIP 2005 is
 //!   not constrained.
-//! - ZIP 2005 leaves the hash of the rehashed tree open. Poseidon stands in for it
-//!   (`tree`).
+//! - ZIP 2005 leaves the hash of the rehashed tree open. This model uses BLAKE3.
 //! - No constraint reads `SigHash`. The proof binds it through the transcript alone.
 //! - Nothing relates the two inputs beyond the keys that they share, so both may be
 //!   the same note. The statement leaves that to consensus, as Sprout's JoinSplit
 //!   does: a nullifier must not repeat within a transaction. The same rule keeps the
 //!   `rho` of the two outputs distinct.
 //!
-//! The pinned proof comes from the reference prover of the PLONK-FRI backend, which
-//! `halo2_proofs` provides under its `unstable-plonk-fri` feature and which proves from
-//! a `MockProver`. The module is compiled only with the experimental
+//! The pinned proof uses Hinoki, enabled by `halo2_proofs/unstable-plonk-bitz`.
+//! The Pallas circuit binds the leaf data to the note and exposes it to the
+//! backend, which proves both BLAKE3 paths against the public anchor. The
+//! module is compiled only with the experimental
 //! `recovery-circuit` feature. Its tests synthesize the circuit many times over, so run
 //! them in release mode:
 //!
@@ -99,7 +99,7 @@ use self::{
         qr_preimage_from_parts, POINT_BITS, PSI_WORD, RHO_WORD, VALUE_WORD,
     },
     payment::Config as PaymentConfig,
-    tree::{RecoveryAnchor, RecoveryPath, DEPTH, LEGACY_LEAF_DOMAIN, LEGACY_NODE_DOMAIN},
+    tree::{RecoveryAnchor, RecoveryPath},
 };
 use super::gadget::{
     add_chip::{AddChip, AddConfig},
@@ -141,6 +141,7 @@ const INSTANCE_COLUMNS: usize = 3;
 
 /// The column of the anchor, the nullifiers and the output commitments.
 const PRIMARY_COLUMN: usize = 0;
+// Hinoki takes the BLAKE3 root separately and reserves this row.
 const ROOT_ROW: usize = 0;
 const NULLIFIER_ROW: usize = ROOT_ROW + 1;
 const COMMITMENT_ROW: usize = NULLIFIER_ROW + NOTES;
@@ -182,8 +183,7 @@ impl Config {
         let primary = meta.instance_column();
         meta.enable_equality(primary);
         // No constraint reads `SigHash`: the verifier binds it to the proof through the
-        // transcript. The PLONK-FRI key takes only columns that are queried or in the
-        // copy argument, so it is equality-enabled all the same.
+        // transcript.
         let sighash = meta.instance_column();
         meta.enable_equality(sighash);
         let balance = meta.instance_column();
@@ -230,7 +230,7 @@ struct InputNote {
     /// the note, and the circuit binds it to the encoding that the note commits to.
     g_d: Value<pallas::Affine>,
     /// The path from the leaf of the note to the anchor of the rehashed tree.
-    path: Value<RecoveryPath>,
+    path: Option<RecoveryPath>,
     /// The scope of the incoming viewing key that the address of the note is under.
     scope: Value<Scope>,
 }
@@ -409,34 +409,13 @@ impl InputNote {
             )?
             .x();
 
-        // Merkle path validity. The circuit computes the root of the rehashed tree from
-        // the leaf of the note and its path, and requires it to be the public anchor
-        // unless the note has no value.
-        let domain = payment.domain(
-            layouter.namespace(|| "legacy leaf domain"),
-            LEGACY_LEAF_DOMAIN,
-        )?;
-        let mut root = payment.hash(
-            layouter.namespace(|| "legacy leaf"),
-            [domain, commitment.x(), rho],
-        )?;
-        for level in 0..DEPTH {
-            root = payment.merkle_parent(
-                layouter.namespace(|| "legacy path"),
-                LEGACY_NODE_DOMAIN + level as u64,
-                root,
-                self.path.as_ref().map(|path| path.siblings[level]),
-                self.path
-                    .as_ref()
-                    .map(|path| (path.position >> level) & 1 == 1),
-            )?;
-        }
+        // Hinoki's binary trace checks the path for each nonzero input.
         let value = words[VALUE_WORD].clone();
-        payment.require_membership(
-            layouter.namespace(|| "real input membership"),
+        payment.bind_recovery_leaf(
+            layouter.namespace(|| "recovery leaf"),
+            &commitment.x(),
+            &rho,
             &value,
-            &root,
-            (config.primary, ROOT_ROW),
         )?;
         Ok((nullifier, value))
     }
@@ -517,7 +496,7 @@ impl Circuit<Fp> for IronwoodJoinSplit {
             inputs: core::array::from_fn(|_| InputNote {
                 note: Value::unknown(),
                 g_d: Value::unknown(),
-                path: Value::unknown(),
+                path: None,
                 scope: Value::unknown(),
             }),
             outputs: core::array::from_fn(|_| OutputNote {
@@ -592,7 +571,6 @@ struct Instance {
 impl Instance {
     fn to_halo2_instance(&self) -> Vec<Vec<Fp>> {
         let mut primary = vec![Fp::ZERO; PRIMARY_LEN];
-        primary[ROOT_ROW] = self.anchor.root;
         primary[NULLIFIER_ROW..COMMITMENT_ROW]
             .copy_from_slice(&self.nullifiers.map(|nf| nf.inner()));
         primary[COMMITMENT_ROW..].copy_from_slice(&self.commitments.map(|cmx| cmx.inner()));

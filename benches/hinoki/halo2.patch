@@ -1,26 +1,28 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index cb69814..7f2216d 100644
+index cb69814..b33f091 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -1155 +1155 @@ version = "0.6.0"
 -source = "git+https://github.com/zcash/halo2.git?rev=c4f3541f591d1e3a7d3910c74bcb091b0551cc69#c4f3541f591d1e3a7d3910c74bcb091b0551cc69"
-+source = "git+https://github.com/zcash/halo2.git?rev=62222fee4168f3a0bef3189bac8d25446a66d185#62222fee4168f3a0bef3189bac8d25446a66d185"
-@@ -1162,0 +1163 @@ dependencies = [
++source = "git+https://github.com/zcash/halo2.git?rev=d26aee9c0b35065840479d17d84d272a064c4b52#d26aee9c0b35065840479d17d84d272a064c4b52"
+@@ -1158,0 +1159 @@ dependencies = [
++ "blake3",
+@@ -1162,0 +1164 @@ dependencies = [
 + "num-bigint 0.4.4",
-@@ -1180 +1181 @@ version = "0.2.1"
+@@ -1180 +1182 @@ version = "0.2.1"
 -source = "git+https://github.com/zcash/halo2.git?rev=c4f3541f591d1e3a7d3910c74bcb091b0551cc69#c4f3541f591d1e3a7d3910c74bcb091b0551cc69"
-+source = "git+https://github.com/zcash/halo2.git?rev=62222fee4168f3a0bef3189bac8d25446a66d185#62222fee4168f3a0bef3189bac8d25446a66d185"
-@@ -1191 +1192 @@ version = "0.4.2"
++source = "git+https://github.com/zcash/halo2.git?rev=d26aee9c0b35065840479d17d84d272a064c4b52#d26aee9c0b35065840479d17d84d272a064c4b52"
+@@ -1191 +1193 @@ version = "0.4.2"
 -source = "git+https://github.com/zcash/halo2.git?rev=c4f3541f591d1e3a7d3910c74bcb091b0551cc69#c4f3541f591d1e3a7d3910c74bcb091b0551cc69"
-+source = "git+https://github.com/zcash/halo2.git?rev=62222fee4168f3a0bef3189bac8d25446a66d185#62222fee4168f3a0bef3189bac8d25446a66d185"
++source = "git+https://github.com/zcash/halo2.git?rev=d26aee9c0b35065840479d17d84d272a064c4b52#d26aee9c0b35065840479d17d84d272a064c4b52"
 diff --git a/Cargo.toml b/Cargo.toml
-index e536e82..95696c2 100644
+index e536e82..7e10bf0 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -137,3 +137,3 @@ debug = true
 -halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "c4f3541f591d1e3a7d3910c74bcb091b0551cc69" }
 -halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "c4f3541f591d1e3a7d3910c74bcb091b0551cc69" }
 -halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "c4f3541f591d1e3a7d3910c74bcb091b0551cc69" }
-+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "62222fee4168f3a0bef3189bac8d25446a66d185" }
-+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "62222fee4168f3a0bef3189bac8d25446a66d185" }
-+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "62222fee4168f3a0bef3189bac8d25446a66d185" }
++halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "d26aee9c0b35065840479d17d84d272a064c4b52" }
++halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "d26aee9c0b35065840479d17d84d272a064c4b52" }
++halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "d26aee9c0b35065840479d17d84d272a064c4b52" }
