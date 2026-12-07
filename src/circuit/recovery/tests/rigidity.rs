@@ -327,7 +327,7 @@ fn pins_every_assigned_cell() {
         found.flatten().collect()
     });
 
-    let curve = IronwoodJoinSplit::configure(&mut ConstraintSystem::default()).curve;
+    let curve = IronwoodJoinSplit::<false>::configure(&mut ConstraintSystem::default()).curve;
     let (coordinates, hints) = curve.addition_columns();
     let coordinates = coordinates.map(advice_column_index);
     let hints = hints.map(advice_column_index);

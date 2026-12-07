@@ -34,6 +34,7 @@ impl InputNote {
         nk: &Cell,
         ivks: &[Cell; 2],
         hash: &HashConfig,
+        blake3_tree: bool,
     ) -> Result<(Cell, Cell), Error> {
         let Config {
             reduction,
@@ -122,6 +123,14 @@ impl InputNote {
             .inner()
             .x();
 
+        let value = words[RHO_WORD - 1].clone();
+        if blake3_tree {
+            payment.capture_leaf(
+                layouter.namespace(|| "BLAKE3 leaf binding"),
+                [&commitment.inner().x(), &rho, &value],
+            )?;
+            return Ok((nullifier, value));
+        }
         let domain = payment.domain(
             layouter.namespace(|| "legacy leaf domain"),
             LEGACY_LEAF_DOMAIN,
@@ -141,7 +150,6 @@ impl InputNote {
                     .map(|path| (path.position >> level) & 1 == 1),
             )?;
         }
-        let value = words[RHO_WORD - 1].clone();
         payment.require_membership(
             layouter.namespace(|| "real input membership"),
             &value,

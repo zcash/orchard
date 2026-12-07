@@ -1422,6 +1422,8 @@ mod benchmark;
 
 #[cfg(test)]
 mod tests {
+    mod bitz_experiment;
+
     use alloc::vec::Vec;
     use core::iter;
 

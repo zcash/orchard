@@ -66,7 +66,14 @@ struct Config {
 
 impl Config {
     fn configure(meta: &mut ConstraintSystem<Fp>) -> Self {
-        let first_hash = HashConfig::configure(meta);
+        Self::configure_with_blake2b(meta, false)
+    }
+
+    fn configure_with_blake2b(meta: &mut ConstraintSystem<Fp>, binary: bool) -> Self {
+        let mut first_hash = HashConfig::configure(meta);
+        if binary {
+            first_hash = first_hash.with_binary_capture(meta);
+        }
         let second_hash = first_hash.second_lane(meta);
         Self {
             hashes: [first_hash, second_hash],
@@ -92,13 +99,15 @@ struct OutputNote {
 }
 
 /// Private witnesses for the recovery transfer.
-struct IronwoodJoinSplit {
+struct IronwoodJoinSplit<const BLAKE3_TREE: bool = false, const BINARY_BLAKE2B: bool = false> {
     sk: Value<SpendingKey>,
     inputs: [InputNote; NOTES],
     outputs: [OutputNote; NOTES],
 }
 
-impl Circuit<Fp> for IronwoodJoinSplit {
+impl<const BLAKE3_TREE: bool, const BINARY_BLAKE2B: bool> Circuit<Fp>
+    for IronwoodJoinSplit<BLAKE3_TREE, BINARY_BLAKE2B>
+{
     type Config = Config;
     type FloorPlanner = SimpleFloorPlanner;
 
@@ -121,7 +130,11 @@ impl Circuit<Fp> for IronwoodJoinSplit {
     }
 
     fn configure(meta: &mut ConstraintSystem<Fp>) -> Self::Config {
-        Config::configure(meta)
+        if BINARY_BLAKE2B {
+            Config::configure_with_blake2b(meta, true)
+        } else {
+            Config::configure(meta)
+        }
     }
 
     fn synthesize(
@@ -144,6 +157,7 @@ impl Circuit<Fp> for IronwoodJoinSplit {
                 &nk,
                 &ivks,
                 &config.hashes[index],
+                BLAKE3_TREE,
             )?;
             layouter.constrain_instance(nullifier.cell(), instance, NULLIFIER_ROW + index)?;
             inputs.push(value);

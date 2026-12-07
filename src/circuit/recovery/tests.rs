@@ -21,7 +21,7 @@ use super::{
     ROW_LOG,
 };
 
-mod fixtures;
+mod full_bitz;
 mod native;
 mod rigidity;
 

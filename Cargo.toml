@@ -78,7 +78,7 @@ proptest = { version = "1", optional = true }
 blake3 = "1.8"
 criterion = "0.5"
 halo2_gadgets = { version = "0.6", features = ["test-dependencies"] }
-halo2_proofs = { version = "0.4", default-features = false, features = ["unstable-plonk-fri"] }
+halo2_proofs = { version = "0.4", default-features = false, features = ["unstable-plonk-bitz"] }
 num-bigint = "0.4"
 hex = "0.4"
 proptest = "1"
@@ -132,8 +132,8 @@ debug = true
 [profile.bench]
 debug = true
 
-# Ironwood recovery tests use the PLONK-FRI backend from Halo 2 PR #1016.
+# The Hinoki benchmark fixtures use the backend from Halo 2 PR #1021.
 [patch.crates-io]
-halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "fc3af8ded9b326eb9e4d1c55430e623de9628793" }
-halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "fc3af8ded9b326eb9e4d1c55430e623de9628793" }
-halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "fc3af8ded9b326eb9e4d1c55430e623de9628793" }
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "c4f3541f591d1e3a7d3910c74bcb091b0551cc69" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "c4f3541f591d1e3a7d3910c74bcb091b0551cc69" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "c4f3541f591d1e3a7d3910c74bcb091b0551cc69" }

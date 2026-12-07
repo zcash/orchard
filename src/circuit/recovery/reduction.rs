@@ -4,9 +4,8 @@ use alloc::vec::Vec;
 use num_bigint::BigUint;
 
 use ff::{Field, PrimeField};
-use halo2_gadgets::utilities::decompose_running_sum::RunningSumConfig;
 use halo2_proofs::{
-    circuit::{Layouter, Value},
+    circuit::{Layouter, Region, Value},
     plonk::{Advice, Column, ConstraintSystem, Error, Expression, Fixed, Selector},
     poly::Rotation,
 };
@@ -22,6 +21,7 @@ const QUOTIENT_WORDS: usize = DIGEST_WORDS - SCALAR_WORDS + 1;
 const WORD_BITS: usize = u64::BITS as usize;
 // At most four products of u64 values feed each row of the multiplication.
 const CARRY_BITS: usize = WORD_BITS + 3;
+const BITS_PER_ROW: usize = 8;
 
 fn radix() -> Fp {
     Fp::from_u128(1 << WORD_BITS)
@@ -34,8 +34,9 @@ pub(super) struct ReductionConfig {
     addend: Column<Advice>,
     target: Column<Advice>,
     carry: Column<Advice>,
-    range: RunningSumConfig<Fp, 1>,
-    carry_range: RunningSumConfig<Fp, 1>,
+    bits: [Column<Advice>; BITS_PER_ROW],
+    range: Selector,
+    carry_range: Selector,
     step: Selector,
     bit: Selector,
     pack: Selector,
@@ -60,12 +61,24 @@ impl ReductionConfig {
         for column in terms.into_iter().chain([addend, target, carry]) {
             meta.enable_equality(column);
         }
-        let range_step = meta.selector();
-        let range_column = meta.advice_column();
-        let range = RunningSumConfig::configure(meta, range_step, range_column);
-        // Use the existing carry column so limb and carry checks can overlap.
-        let carry_range_step = meta.selector();
-        let carry_range = RunningSumConfig::configure(meta, carry_range_step, carry);
+        let bits: [Column<Advice>; BITS_PER_ROW] = core::array::from_fn(|_| meta.advice_column());
+        for column in bits {
+            meta.enable_equality(column);
+        }
+        let range = meta.selector();
+        let carry_range = meta.selector();
+        for (selector, width) in [(range, WORD_BITS), (carry_range, CARRY_BITS)] {
+            meta.create_gate("pack bounded integer", |meta| {
+                let q = meta.query_selector(selector);
+                let mut difference = meta.query_advice(target, Rotation::cur());
+                for i in 0..width {
+                    let bit = meta
+                        .query_advice(bits[i % BITS_PER_ROW], Rotation((i / BITS_PER_ROW) as i32));
+                    difference = difference - bit * Fp::from_u128(1 << i);
+                }
+                [q * difference]
+            });
+        }
         let step = meta.selector();
         meta.create_gate("integer equality with carries", |meta| {
             let q = meta.query_selector(step);
@@ -81,12 +94,14 @@ impl ReductionConfig {
             [q * difference]
         });
         let bit = meta.selector();
-        meta.create_gate("bind decomposition bit", |meta| {
+        meta.create_gate("bounded integer bit", |meta| {
             let q = meta.query_selector(bit);
-            let before = meta.query_advice(terms[0], Rotation::cur());
-            let after = meta.query_advice(terms[1], Rotation::cur());
-            let value = meta.query_advice(target, Rotation::cur());
-            [q * (before - after * Fp::from(2) - value)]
+            bits.into_iter()
+                .map(|column| {
+                    let value = meta.query_advice(column, Rotation::cur());
+                    q.clone() * value.clone() * (value - Expression::Constant(Fp::ONE))
+                })
+                .collect::<Vec<_>>()
         });
         let pack = meta.selector();
         meta.create_gate("bind base field encoding", |meta| {
@@ -132,6 +147,7 @@ impl ReductionConfig {
             addend,
             target,
             carry,
+            bits,
             range,
             carry_range,
             step,
@@ -388,7 +404,7 @@ impl ReductionConfig {
         )
     }
 
-    /// Expose a little-endian, binary decomposition of the canonical limbs.
+    /// Bind the original limb directly to its bits, with no running sums.
     pub(super) fn limb_bits(
         &self,
         mut layouter: impl Layouter<Fp>,
@@ -398,36 +414,18 @@ impl ReductionConfig {
             || "bits of canonical limbs",
             |mut region| {
                 let mut bits = Vec::with_capacity(limbs.len() * WORD_BITS);
-                for (limb_index, limb) in limbs.iter().enumerate() {
-                    let offset = limb_index * (WORD_BITS + 1);
-                    let sums = self.range.copy_decompose(
-                        &mut region,
-                        offset,
-                        limb.clone(),
-                        true,
-                        WORD_BITS,
-                        WORD_BITS,
-                    )?;
-                    for (bit_index, pair) in sums.windows(2).enumerate() {
-                        let row = offset + bit_index;
-                        self.bit.enable(&mut region, row)?;
-                        pair[0].copy_advice(|| "sum", &mut region, self.terms[0], row)?;
-                        pair[1].copy_advice(|| "next sum", &mut region, self.terms[1], row)?;
-                        bits.push(region.witness(
-                            || "decomposition bit",
-                            self.target,
-                            row,
-                            || pair[0].value().copied() - pair[1].value().map(|v| v.double()),
-                        )?);
-                    }
+                for (i, limb) in limbs.iter().enumerate() {
+                    let offset = i * WORD_BITS.div_ceil(BITS_PER_ROW);
+                    let limb = limb.copy_advice(|| "limb", &mut region, self.target, offset)?;
+                    bits.extend(self.assign_bits(&mut region, offset, &limb, WORD_BITS)?);
                 }
                 Ok(bits)
             },
         )
     }
 
-    /// Witness 64-bit limbs with their range checks. `site` names them for a
-    /// test that replaces one.
+    /// Witness 64-bit limbs with their range checks. Each limb is also a
+    /// private input site for the rigidity test.
     pub(super) fn witness_words<const N: usize>(
         &self,
         layouter: &mut impl Layouter<Fp>,
@@ -440,19 +438,58 @@ impl ReductionConfig {
             |mut region| {
                 (0..N)
                     .map(|index| {
-                        let sum = self.range.witness_decompose(
-                            &mut region,
-                            index * (WORD_BITS + 1),
-                            words.map(|words| Fp::from(words[index])),
-                            true,
-                            WORD_BITS,
-                            WORD_BITS,
+                        let offset = index * WORD_BITS.div_ceil(BITS_PER_ROW);
+                        let limb = region.assign_advice(
+                            || "limb",
+                            self.target,
+                            offset,
+                            || words.map(|words| Fp::from(words[index])),
                         )?;
-                        Ok(sum[0].clone())
+                        self.assign_bits(&mut region, offset, &limb, WORD_BITS)?;
+                        Ok(limb)
                     })
                     .collect()
             },
         )
+    }
+
+    fn assign_bits(
+        &self,
+        region: &mut Region<'_, Fp>,
+        offset: usize,
+        word: &Cell,
+        width: usize,
+    ) -> Result<Vec<Cell>, Error> {
+        let selector = if width == WORD_BITS {
+            self.range
+        } else {
+            self.carry_range
+        };
+        selector.enable(region, offset)?;
+        let encoding = word.value().map(|value| value.to_repr());
+        let mut bits = Vec::with_capacity(width);
+        for row in 0..width.div_ceil(BITS_PER_ROW) {
+            self.bit.enable(region, offset + row)?;
+            for (column, advice) in self.bits.into_iter().enumerate() {
+                let i = row * BITS_PER_ROW + column;
+                if i < width {
+                    bits.push(region.witness(
+                        || "decomposition bit",
+                        advice,
+                        offset + row,
+                        || encoding.map(|bytes| Fp::from(u64::from((bytes[i / 8] >> (i % 8)) & 1))),
+                    )?);
+                } else {
+                    region.assign_advice_from_constant(
+                        || "padding bit",
+                        advice,
+                        offset + row,
+                        Fp::ZERO,
+                    )?;
+                }
+            }
+        }
+        Ok(bits)
     }
 
     fn enforce_rows(&self, mut layouter: impl Layouter<Fp>, rows: &[Row<'_>]) -> Result<(), Error> {
@@ -523,14 +560,9 @@ impl ReductionConfig {
             || "range-checked carries",
             |mut region| {
                 for (i, cell) in carries.iter().enumerate() {
-                    self.carry_range.copy_decompose(
-                        &mut region,
-                        i * (CARRY_BITS + 1),
-                        cell.clone(),
-                        true,
-                        CARRY_BITS,
-                        CARRY_BITS,
-                    )?;
+                    let offset = i * CARRY_BITS.div_ceil(BITS_PER_ROW);
+                    let cell = cell.copy_advice(|| "carry", &mut region, self.target, offset)?;
+                    self.assign_bits(&mut region, offset, &cell, CARRY_BITS)?;
                 }
                 Ok(())
             },

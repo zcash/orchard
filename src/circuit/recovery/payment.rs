@@ -24,6 +24,8 @@ use super::{witness::Witness, Cell, Fp};
 
 const WIDTH: usize = 3;
 const RATE: usize = 2;
+/// The packed trace attaches a BLAKE3 path to these three copied cells.
+pub(super) const LEAF_REGION: &str = "BLAKE3 recovery leaf";
 
 /// The fixture models a 256-bit transaction digest as two 128-bit Fp words.
 pub(super) const DIGEST_WORDS: usize = 2;
@@ -39,6 +41,22 @@ pub(super) struct Config {
 }
 
 impl Config {
+    pub(super) fn capture_leaf(
+        &self,
+        mut layouter: impl Layouter<Fp>,
+        fields: [&Cell; 3],
+    ) -> Result<(), Error> {
+        layouter.assign_region(
+            || LEAF_REGION,
+            |mut region| {
+                for (row, field) in fields.iter().enumerate() {
+                    field.copy_advice(|| "leaf field", &mut region, self.witness, row)?;
+                }
+                Ok(())
+            },
+        )
+    }
+
     pub(super) fn configure(meta: &mut ConstraintSystem<Fp>) -> Self {
         let witness = meta.advice_column();
         let public = meta.instance_column();
@@ -315,12 +333,10 @@ mod balance_tests {
     use super::*;
     use crate::value::NoteValue;
     use ff::PrimeField;
-    use halo2_proofs::plonk::fri::{FriParameters, LookupArgument, ReferenceKey};
+    use halo2_proofs::plonk::bitz::{Key, OpeningProfile};
     use halo2_proofs::{circuit::SimpleFloorPlanner, dev::MockProver, plonk::Circuit};
 
     const ROW_LOG: u32 = 9;
-    const BLOWUP_LOG: u32 = 2;
-    const QUERY_COUNT: usize = 8;
     const INPUT_AMOUNT: u64 = 9;
     const OUTPUT_AMOUNT: u64 = 4;
 
@@ -393,21 +409,24 @@ mod balance_tests {
         let instances = public_values(2, 12);
         let key_instances = public_values(0, 0);
         let empty_shape = BalanceFixture::new(&[NoteValue::ZERO; 2], &[NoteValue::ZERO; 2]);
-        let params = FriParameters::new(ROW_LOG + 1, BLOWUP_LOG, QUERY_COUNT).unwrap();
-        let key = ReferenceKey::from_fixture(
-            &MockProver::run(ROW_LOG, &empty_shape, key_instances).unwrap(),
-            params,
-            1 << ROW_LOG,
-            1 << ROW_LOG,
-            LookupArgument::Permutation,
-        )
-        .unwrap();
+        let key_fixture = MockProver::run(ROW_LOG, &empty_shape, key_instances).unwrap();
+        let profile = OpeningProfile {
+            ladder: "beep:6",
+            row_log: Some(16),
+            recursive_k: 4,
+            query_grinding: 16,
+            final_log: 0,
+        };
+        let key = Key::for_action(&key_fixture.plonk_fixture(), 2, profile).unwrap();
         let proof_fixture = MockProver::run(ROW_LOG, &fixture, instances.clone()).unwrap();
-        let proof = key.prove_fixture(&proof_fixture, &instances).unwrap();
-        assert!(key.verify(&instances, &proof));
-        assert!(!key.verify(&public_values(2, 11), &proof));
+        proof_fixture.assert_satisfied();
+        let proof = key
+            .prove_action(&proof_fixture.plonk_fixture(), &instances)
+            .unwrap();
+        assert!(key.verify_action(&instances, &proof));
+        assert!(!key.verify_action(&public_values(2, 11), &proof));
         // The proof binds both amounts, even for the same net value.
-        assert!(!key.verify(&public_values(3, 13), &proof));
+        assert!(!key.verify_action(&public_values(3, 13), &proof));
     }
 
     fn public_values(input: u64, output: u64) -> Vec<Vec<Fp>> {

@@ -81,6 +81,7 @@ pub(super) struct HashConfig {
     carry: Column<Advice>,
     rotated: Column<Advice>,
     packed: Column<Advice>,
+    binary_capture: Option<[Column<Advice>; 2]>,
     pub(super) instance: Column<Instance>,
     truth_table: [TableColumn; 4],
     range: Selector,
@@ -102,7 +103,22 @@ impl HashConfig {
 
     /// A separate set of advice columns that shares the XOR and range table.
     pub(super) fn second_lane(&self, meta: &mut ConstraintSystem<Fp>) -> Self {
-        Self::configure_lane(meta, self.instance, self.truth_table)
+        let mut lane = Self::configure_lane(meta, self.instance, self.truth_table);
+        lane.binary_capture = self.binary_capture;
+        lane
+    }
+
+    pub(super) fn with_binary_capture(mut self, meta: &mut ConstraintSystem<Fp>) -> Self {
+        let columns = core::array::from_fn(|_| meta.advice_column());
+        for column in columns {
+            meta.enable_equality(column);
+        }
+        self.binary_capture = Some(columns);
+        self
+    }
+
+    pub(super) fn binary_capture(&self) -> Option<[Column<Advice>; 2]> {
+        self.binary_capture
     }
 
     fn configure_lane(
@@ -174,6 +190,7 @@ impl HashConfig {
             carry,
             rotated,
             packed,
+            binary_capture: None,
             instance,
             truth_table,
             range,
@@ -472,7 +489,58 @@ impl<'r, 'a> Hasher<'r, 'a> {
         Ok(acc)
     }
 
+    /// Assign the hash boundary. The BitZ key checks these cells with
+    /// the binary trace, including the full output before field reduction.
+    fn capture_hash(
+        &mut self,
+        [input, output]: [Column<Advice>; 2],
+        preimage: &[Cell],
+    ) -> Result<Vec<Cell>, Error> {
+        assert!(!preimage.is_empty() && preimage.len().is_multiple_of(NIBBLES_PER_BYTE));
+        let start = self.row;
+        for (i, cell) in preimage.iter().enumerate() {
+            cell.copy_advice(|| "binary hash input nibble", self.region, input, start + i)?;
+        }
+        let bytes = preimage
+            .chunks_exact(NIBBLES_PER_BYTE)
+            .map(|pair| {
+                digit(&pair[0])
+                    .zip(digit(&pair[1]))
+                    .map(|(lo, hi)| (lo | (hi << 4)) as u8)
+            })
+            .collect::<Value<Vec<_>>>();
+        let digest = bytes.map(|bytes| {
+            let hash = blake2b_simd::Params::new()
+                .personal(PRF_EXPAND_PERSONALIZATION)
+                .hash(&bytes);
+            core::array::from_fn::<_, DIGEST_WORDS, _>(|i| {
+                u64::from_le_bytes(
+                    hash.as_bytes()[i * WORD_BYTES..][..WORD_BYTES]
+                        .try_into()
+                        .unwrap(),
+                )
+            })
+        });
+        let digest = (0..DIGEST_WORDS)
+            .map(|i| {
+                self.region.witness(
+                    || "binary hash digest word",
+                    output,
+                    start + i,
+                    || digest.map(|words| Fp::from(words[i])),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // Capture rows are contiguous within a call. Keep a gap between
+        // calls in the same region so the fixture can recover their bounds.
+        self.row += preimage.len().max(DIGEST_WORDS) + 1;
+        Ok(digest)
+    }
+
     pub(super) fn hash(&mut self, preimage: &[Cell]) -> Result<Vec<Cell>, Error> {
+        if let Some(columns) = self.config.binary_capture {
+            return self.capture_hash(columns, preimage);
+        }
         let bytes = preimage.len() / NIBBLES_PER_BYTE;
         let word_count = bytes.div_ceil(BLOCK_BYTES) * BLOCK_WORDS;
         let mut message = preimage.to_vec();

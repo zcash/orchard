@@ -25,6 +25,9 @@ use halo2_proofs::{
 use pasta_curves::{arithmetic::CurveAffine as _, pallas};
 use sinsemilla::{K, SINSEMILLA_S};
 
+const FIXED_WINDOW_BITS: usize = 4;
+const FIXED_WINDOW_ENTRIES: usize = 1 << FIXED_WINDOW_BITS;
+
 pub(super) type CurvePoint = Point<pallas::Affine, EccChip<OrchardFixedBases>>;
 
 #[derive(Clone)]
@@ -37,7 +40,8 @@ pub(super) struct CompleteCurve {
     select_variable: Selector,
     bit: Column<Advice>,
     point: [Column<Advice>; 2],
-    base: [Column<Fixed>; 2],
+    window_bits: [Column<Advice>; FIXED_WINDOW_BITS],
+    window_coefficients: [[Column<Fixed>; FIXED_WINDOW_ENTRIES - 1]; 2],
     select: Selector,
 }
 
@@ -53,19 +57,33 @@ impl CompleteCurve {
         let ecc = EccChip::<OrchardFixedBases>::configure(meta, advices, ecc_fixed, range);
         let bit = advices[0];
         let point = [advices[1], advices[2]];
-        let base = [ecc_fixed[0], ecc_fixed[1]];
+        let window_bits = core::array::from_fn(|i| advices[5 + i]);
+        let window_coefficients =
+            core::array::from_fn(|_| core::array::from_fn(|_| meta.fixed_column()));
         let select = meta.selector();
-        meta.create_gate("select a fixed doubling or identity", |meta| {
+        meta.create_gate("select a fixed-base window point", |meta| {
             let q = meta.query_selector(select);
-            let bit = meta.query_advice(bit, Rotation::cur());
+            let bits = window_bits.map(|column| meta.query_advice(column, Rotation::cur()));
+            let mut monomials = Vec::with_capacity(FIXED_WINDOW_ENTRIES);
+            monomials.push(halo2_proofs::plonk::Expression::Constant(Fp::one()));
+            for (i, bit) in bits.into_iter().enumerate() {
+                for mask in 0..1 << i {
+                    monomials.push(monomials[mask].clone() * bit.clone());
+                }
+            }
             point
                 .into_iter()
-                .zip(base)
-                .map(|(result, base)| {
-                    let result = meta.query_advice(result, Rotation::cur());
-                    q.clone() * (result - bit.clone() * meta.query_fixed(base))
+                .zip(window_coefficients)
+                .map(|(result, coefficients)| {
+                    let difference = coefficients.into_iter().zip(&monomials[1..]).fold(
+                        meta.query_advice(result, Rotation::cur()),
+                        |difference, (coefficient, monomial)| {
+                            difference - meta.query_fixed(coefficient) * monomial.clone()
+                        },
+                    );
+                    q.clone() * difference
                 })
-                .collect::<alloc::vec::Vec<_>>()
+                .collect::<Vec<_>>()
         });
         let pack = meta.selector();
         let lookup = meta.complex_selector();
@@ -114,7 +132,8 @@ impl CompleteCurve {
             select_variable,
             bit,
             point,
-            base,
+            window_bits,
+            window_coefficients,
             select,
         }
     }
@@ -332,47 +351,89 @@ impl CompleteCurve {
             pallas::Affine::identity(),
         )?;
         let mut power = pallas::Point::from(generator);
-        for bit in bits {
-            let base = power.to_affine();
+        for window in bits.chunks(FIXED_WINDOW_BITS) {
+            let mut multiples = [pallas::Point::identity(); FIXED_WINDOW_ENTRIES];
+            for i in 1..FIXED_WINDOW_ENTRIES {
+                multiples[i] = multiples[i - 1] + power;
+            }
+            let mut table = [pallas::Affine::identity(); FIXED_WINDOW_ENTRIES];
+            pallas::Point::batch_normalize(&multiples, &mut table);
+
+            // The empty subset gives the identity (0, 0). Convert the
+            // coordinates at Boolean inputs to multilinear coefficients.
+            let mut coefficients = table.map(|point| {
+                let coordinates = point.coordinates();
+                if bool::from(coordinates.is_some()) {
+                    let xy = coordinates.unwrap();
+                    [*xy.x(), *xy.y()]
+                } else {
+                    [Fp::zero(); 2]
+                }
+            });
+            for i in 0..FIXED_WINDOW_BITS {
+                for mask in 0..FIXED_WINDOW_ENTRIES {
+                    if mask & (1 << i) != 0 {
+                        let lower = coefficients[mask ^ (1 << i)];
+                        for (coefficient, lower) in coefficients[mask].iter_mut().zip(lower) {
+                            *coefficient -= lower;
+                        }
+                    }
+                }
+            }
+            let digit = window
+                .iter()
+                .enumerate()
+                .fold(Value::known(0usize), |digit, (i, bit)| {
+                    digit
+                        .zip(bit.value())
+                        .map(|(digit, bit)| digit + (usize::from(*bit == Fp::one()) << i))
+                });
             let point = CurvePoint::new(
                 chip.clone(),
                 layouter.namespace(|| "selected fixed point"),
-                witness::point(
-                    "selected fixed point",
-                    bit.value().map(|bit| {
-                        if *bit == Fp::one() {
-                            base
-                        } else {
-                            pallas::Affine::identity()
-                        }
-                    }),
-                ),
+                witness::point("selected fixed point", digit.map(|digit| table[digit])),
             )?;
             layouter.assign_region(
-                || "bind the selected fixed point",
+                || "bind fixed-base window point",
                 |mut region| {
                     self.select.enable(&mut region, 0)?;
-                    bit.copy_advice(|| "scalar bit", &mut region, self.bit, 0)?;
-                    let xy = base.coordinates().unwrap();
-                    let coordinates = [*xy.x(), *xy.y()];
-                    for ((cell, column), (value, base)) in [point.inner().x(), point.inner().y()]
-                        .iter()
+                    for (i, column) in self.window_bits.into_iter().enumerate() {
+                        if let Some(bit) = window.get(i) {
+                            bit.copy_advice(|| "scalar bit", &mut region, column, 0)?;
+                        } else {
+                            region.assign_advice_from_constant(
+                                || "padding bit",
+                                column,
+                                0,
+                                Fp::zero(),
+                            )?;
+                        }
+                    }
+                    for (coordinate, (cell, column)) in [point.inner().x(), point.inner().y()]
+                        .into_iter()
                         .zip(self.point)
-                        .zip(coordinates.into_iter().zip(self.base))
+                        .enumerate()
                     {
-                        region.assign_fixed(
-                            || "fixed base coordinate",
-                            base,
-                            0,
-                            || Value::known(value),
-                        )?;
                         cell.copy_advice(|| "selected coordinate", &mut region, column, 0)?;
+                        for (column, coefficients) in self.window_coefficients[coordinate]
+                            .into_iter()
+                            .zip(&coefficients[1..])
+                        {
+                            region.assign_fixed(
+                                || "fixed-base window coefficient",
+                                column,
+                                0,
+                                || Value::known(coefficients[coordinate]),
+                            )?;
+                        }
                     }
                     Ok(())
                 },
             )?;
             acc = acc.add(layouter.namespace(|| "complete scalar addition"), &point)?;
-            power = power.double();
+            for _ in 0..FIXED_WINDOW_BITS {
+                power = power.double();
+            }
         }
         Ok(acc)
     }
