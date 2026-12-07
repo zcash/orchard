@@ -117,3 +117,140 @@ fn prf(key: &[u8; KEY_BYTES], domain: u8, inputs: &[&[u8]]) -> Vec<u8> {
     }
     preimage
 }
+
+#[cfg(test)]
+mod tests {
+    use group::Curve;
+    use halo2_proofs::plonk::Circuit;
+    use proptest::prelude::*;
+    use zcash_spec::PrfExpand;
+
+    use crate::{
+        keys::{testing::arb_spending_key, Scope},
+        note::{testing::arb_note, PRF_EXPAND_PERSONALIZATION},
+        spec::{to_base, to_scalar},
+        value::{testing::arb_note_value, NoteValue},
+        Note, NoteVersion,
+    };
+
+    use super::super::super::{testing::join_split_fixture, InputNote, OutputNote};
+    use super::*;
+
+    /// Native-only encoding checks are cheap enough to exercise several witnesses.
+    const CASES: u32 = 16;
+
+    fn digest(preimage: &[u8]) -> [u8; blake2b_simd::OUTBYTES] {
+        *blake2b_simd::Params::new()
+            .personal(PRF_EXPAND_PERSONALIZATION)
+            .hash(preimage)
+            .as_array()
+    }
+
+    fn check_note(calls: &[Vec<u8>], note: &Note) {
+        assert_eq!(calls.len(), CALLS_PER_NOTE);
+        let psi = digest(&calls[0]);
+        assert_eq!(
+            psi,
+            PrfExpand::PSI.with(note.rseed().as_bytes(), &note.rho().to_bytes())
+        );
+        assert_eq!(to_base(&psi), note.psi());
+        assert_eq!(to_scalar(&digest(&calls[1])), note.rcm().inner());
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+        #[test]
+        fn captures_every_native_digest_in_synthesis_order(
+            sk in arb_spending_key(),
+            inputs in prop::array::uniform2(arb_note_value().prop_flat_map(|value| arb_note(value, NoteVersion::V3))),
+            outputs in prop::array::uniform2(arb_note_value().prop_flat_map(|value| arb_note(value, NoteVersion::V3))),
+        ) {
+            // Ownership, membership and balance are irrelevant to extracting the
+            // actual witnessed hash inputs. The arithmetic circuit checks them.
+            let circuit: IronwoodJoinSplit<true> = IronwoodJoinSplit {
+                sk: Value::known(sk),
+                inputs: inputs.each_ref().map(|note| InputNote {
+                    note: Value::known(*note),
+                    g_d: Value::known(note.recipient().g_d().to_affine()),
+                    path: None,
+                    scope: Value::known(Scope::External),
+                }),
+                outputs: outputs.each_ref().map(|note| OutputNote {
+                    g_d: Value::known(note.recipient().g_d().to_affine()),
+                    pk_d: Value::known(note.recipient().pk_d().inner().to_affine()),
+                    value: Value::known(note.value()),
+                    rho: Value::known(note.rho()),
+                    rseed: Value::known(*note.rseed()),
+                }),
+            };
+            let calls = capture(&circuit).unwrap();
+            prop_assert_eq!(calls.iter().map(Vec::len).collect::<Vec<_>>(), lengths());
+            let sk = known(circuit.sk.as_ref()).unwrap();
+            prop_assert_eq!(digest(&calls[0]), PrfExpand::ORCHARD_ASK.with(sk.to_bytes()));
+            prop_assert_eq!(digest(&calls[1]), PrfExpand::ORCHARD_NK.with(sk.to_bytes()));
+            prop_assert_eq!(digest(&calls[2]), PrfExpand::ORCHARD_RIVK.with(sk.to_bytes()));
+            let external_rivk = CommitIvkRandomness::from(sk).to_bytes();
+            let ak = SpendValidatingKey::from(&SpendAuthorizingKey::from(sk)).to_bytes();
+            let nk = NullifierDerivingKey::from(sk).to_bytes();
+            prop_assert_eq!(
+                digest(&calls[SHARED_KEY_CALLS - 1]),
+                PrfExpand::ORCHARD_RIVK_INTERNAL.with(&external_rivk, &ak, &nk)
+            );
+            let mut calls = calls[SHARED_KEY_CALLS..].chunks_exact(CALLS_PER_NOTE);
+            for (input, output) in inputs.iter().zip(&outputs) {
+                check_note(calls.next().unwrap(), input);
+                check_note(calls.next().unwrap(), output);
+            }
+            prop_assert!(calls.next().is_none());
+
+            // Zero-value notes still have precisely the same scheduled calls.
+            let mut circuit = circuit;
+            for output in &mut circuit.outputs {
+                output.value = Value::known(NoteValue::ZERO);
+            }
+            prop_assert_eq!(capture(&circuit).unwrap().iter().map(Vec::len).collect::<Vec<_>>(), lengths());
+            prop_assert!(capture(&circuit.without_witnesses()).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_each_missing_hash_input() {
+        let (mut circuit, _) = join_split_fixture();
+        let sk = circuit.sk;
+        circuit.sk = Value::unknown();
+        assert!(capture(&circuit).is_err());
+        circuit.sk = sk;
+        for index in 0..NOTES {
+            let note = circuit.inputs[index].note;
+            circuit.inputs[index].note = Value::unknown();
+            assert!(capture(&circuit).is_err());
+            circuit.inputs[index].note = note;
+
+            let output = &mut circuit.outputs[index];
+            let (g_d, pk_d, value, rho, rseed) = (
+                output.g_d,
+                output.pk_d,
+                output.value,
+                output.rho,
+                output.rseed,
+            );
+            circuit.outputs[index].g_d = Value::unknown();
+            assert!(capture(&circuit).is_err());
+            circuit.outputs[index].g_d = g_d;
+            circuit.outputs[index].pk_d = Value::unknown();
+            assert!(capture(&circuit).is_err());
+            circuit.outputs[index].pk_d = pk_d;
+            circuit.outputs[index].value = Value::unknown();
+            assert!(capture(&circuit).is_err());
+            circuit.outputs[index].value = value;
+            circuit.outputs[index].rho = Value::unknown();
+            assert!(capture(&circuit).is_err());
+            circuit.outputs[index].rho = rho;
+            circuit.outputs[index].rseed = Value::unknown();
+            assert!(capture(&circuit).is_err());
+            circuit.outputs[index].rseed = rseed;
+        }
+        assert!(capture(&circuit).is_ok());
+    }
+}

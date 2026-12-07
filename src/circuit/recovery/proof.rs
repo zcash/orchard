@@ -248,3 +248,109 @@ fn instance_shape() -> InstanceShape {
     columns[BALANCE_COLUMN] = vec![InstanceValue::Signed(BALANCE_BITS); BALANCE_ROW + 1];
     InstanceShape::new(columns)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::circuit::recovery::testing::join_split_fixture;
+    use ff::Field;
+    use halo2_gadgets::blake2b::NIBBLES_PER_BYTE;
+    use halo2_proofs::plonk::Circuit;
+
+    #[test]
+    fn rejects_a_misbound_binary_blake2b_digest() {
+        let (circuit, instance) = join_split_fixture();
+        let circuit = circuit.with_blake2b::<true>();
+        let instances = instance.to_halo2_instance();
+        let instances = instance_refs(&instances);
+        let mut layout = layout::Layout::from_circuit(&circuit).unwrap();
+        layout.hashes[0].digest.swap(0, 1);
+        let (binary, recipe) = binary::compile(
+            BinaryCircuitBuilder::new(),
+            layout.leaves,
+            layout.roots,
+            &layout.hashes,
+            [0; 2],
+        )
+        .unwrap();
+        let key = Key::from_circuit_with_binary(
+            ROW_LOG,
+            &circuit,
+            TRANSCRIPT_DOMAIN,
+            Some(instance_shape()),
+            binary,
+            PROFILE,
+        )
+        .unwrap();
+        let inputs = recipe
+            .witness_inputs(
+                &paths(&circuit).unwrap(),
+                &preimages::capture(&circuit).unwrap(),
+            )
+            .unwrap();
+        if let Ok(proof) = key.prove_circuit_with_binary(&circuit, &instances, &inputs) {
+            assert!(!key.verify(&instances, &proof));
+        }
+    }
+
+    #[test]
+    fn layout_discovers_every_hash_without_witness_values() {
+        let (circuit, _) = join_split_fixture();
+        let circuit = circuit.with_blake2b::<true>();
+        let known = layout::Layout::from_circuit(&circuit).unwrap();
+        let unknown = layout::Layout::from_circuit(&circuit.without_witnesses()).unwrap();
+        assert_eq!(known.leaves, unknown.leaves);
+        assert_eq!(known.roots, unknown.roots);
+        assert_eq!(known.hashes, unknown.hashes);
+        assert_eq!(known.hashes.len(), preimages::CALLS);
+        for (hash, length) in known.hashes.iter().zip(preimages::lengths()) {
+            assert_eq!(hash.message_bytes, length);
+            assert_eq!(hash.preimage.len(), length * NIBBLES_PER_BYTE);
+            assert_eq!(
+                hash.personalization,
+                *crate::note::PRF_EXPAND_PERSONALIZATION
+            );
+        }
+    }
+
+    #[test]
+    fn signed_statement_has_exact_lengths_and_bounds() {
+        let (_, instance) = join_split_fixture();
+        let canonical = instance.to_halo2_instance();
+        let shape = instance_shape();
+        assert!(shape.accepts(&instance_refs(&canonical)));
+        for balance in [
+            Fp::ZERO,
+            Fp::from(i64::MAX as u64),
+            -Fp::from(i64::MIN.unsigned_abs()),
+        ] {
+            let mut changed = canonical.clone();
+            changed[BALANCE_COLUMN][BALANCE_ROW] = balance;
+            assert!(shape.accepts(&instance_refs(&changed)));
+        }
+        for balance in [
+            Fp::from(i64::MIN.unsigned_abs()),
+            -Fp::from(i64::MIN.unsigned_abs()) - Fp::ONE,
+        ] {
+            let mut changed = canonical.clone();
+            changed[BALANCE_COLUMN][BALANCE_ROW] = balance;
+            assert!(!shape.accepts(&instance_refs(&changed)));
+        }
+        for column in 0..INSTANCE_COLUMNS {
+            let mut missing = canonical.clone();
+            missing[column].pop();
+            assert!(!shape.accepts(&instance_refs(&missing)));
+            let mut extra = canonical.clone();
+            extra[column].push(Fp::ZERO);
+            assert!(!shape.accepts(&instance_refs(&extra)));
+        }
+        for (column, row, bytes) in (ROOT_ROW..NULLIFIER_ROW)
+            .map(|row| (PRIMARY_COLUMN, row, ROOT_LIMB_BYTES))
+            .chain((0..SIGHASH_WORDS).map(|row| (SIGHASH_COLUMN, row, SIGHASH_WORD_BYTES)))
+        {
+            let mut changed = canonical.clone();
+            changed[column][row] = Fp::from(2).pow_vartime([bytes as u64 * u64::from(u8::BITS)]);
+            assert!(!shape.accepts(&instance_refs(&changed)));
+        }
+    }
+}
