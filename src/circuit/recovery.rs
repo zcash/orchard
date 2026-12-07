@@ -53,6 +53,10 @@
 //! - ZIP 2005 leaves the hash of the rehashed tree open. Poseidon stands in for it
 //!   (`tree`).
 //! - No constraint reads `SigHash`. The proof binds it through the transcript alone.
+//! - Nothing relates the two inputs beyond the keys that they share, so both may be
+//!   the same note. The statement leaves that to consensus, as Sprout's JoinSplit
+//!   does: a nullifier must not repeat within a transaction. The same rule keeps the
+//!   `rho` of the two outputs distinct.
 //!
 //! The pinned proof comes from the reference prover of the PLONK-FRI backend, which
 //! `halo2_proofs` provides under its `unstable-plonk-fri` feature and which proves from
@@ -76,7 +80,6 @@ use crate::{
     value::{NoteValue, ValueSum},
 };
 use ff::{Field, PrimeField};
-use group::Curve;
 use halo2_gadgets::{
     blake2b::Blake2bConfig,
     ecc::chip::{CompleteCurveConfig, FixedPoint as _},
@@ -218,6 +221,9 @@ impl Config {
 struct InputNote {
     /// The note to recover, with its `rseed`.
     note: Value<Note>,
+    /// The diversified base of the address of the note. It is witnessed apart from
+    /// the note, and the circuit binds it to the encoding that the note commits to.
+    g_d: Value<pallas::Affine>,
     /// The path from the leaf of the note to the anchor of the rehashed tree.
     path: Value<RecoveryPath>,
     /// The scope of the incoming viewing key that the address of the note is under.
@@ -229,6 +235,9 @@ struct OutputNote {
     g_d: Value<pallas::Affine>,
     pk_d: Value<pallas::Affine>,
     value: Value<NoteValue>,
+    /// The `rho` of the note. It is witnessed apart from the nullifiers, and the
+    /// circuit binds it to the nullifier of the input at the same index.
+    rho: Value<Rho>,
     rseed: Value<RandomSeed>,
 }
 
@@ -350,13 +359,9 @@ impl InputNote {
             internal,
         )?;
         let ivk_bits = base_bits(reduction, layouter.namespace(|| "ivk bits"), &ivk)?;
-        let g_d = self
-            .note
-            .as_ref()
-            .map(|note| note.recipient().g_d().to_affine());
         let g_d = curve.point(
             layouter.namespace(|| "diversified base"),
-            rigidity::point("diversified base", g_d),
+            rigidity::point("diversified base", self.g_d),
         )?;
         // On Pallas only the gadget's encoding of the identity has y = 0.
         reduction.require_nonzero(layouter.namespace(|| "nonidentity gd"), &g_d.y())?;
@@ -433,13 +438,13 @@ impl InputNote {
 }
 
 impl OutputNote {
-    /// Commit to the note with the given `rho`, and return its extracted commitment
-    /// and its value.
+    /// Commit to the note, with its `rho` bound to `nullifier`, the nullifier of the
+    /// input at the same index. Return its extracted commitment and its value.
     fn commit(
         &self,
         config: &Config,
         mut layouter: impl Layouter<Fp>,
-        rho: &Cell,
+        nullifier: &Cell,
         hash: &Blake2bConfig,
     ) -> Result<(Cell, Cell), Error> {
         let Config {
@@ -447,12 +452,11 @@ impl OutputNote {
         } = config;
 
         let address = self.g_d.zip(self.pk_d);
-        let randomness = self.rseed.as_ref().zip(rho.value());
+        let randomness = self.rseed.as_ref().zip(self.rho);
         let preimage = address
             .zip(self.value)
             .zip(randomness)
             .map(|(((g_d, pk_d), value), (rseed, rho))| {
-                let rho = Rho::from_nf_old(Nullifier::from_inner(*rho));
                 qr_preimage_from_parts(rseed, g_d, pk_d, value, rho)
             })
             .transpose_array();
@@ -469,7 +473,7 @@ impl OutputNote {
         let note_rho = reduction.base_from_words(layouter.namespace(|| "output rho"), rho_words)?;
         layouter.assign_region(
             || "bind output rho to input nullifier",
-            |mut region| region.constrain_equal(note_rho.cell(), rho.cell()),
+            |mut region| region.constrain_equal(note_rho.cell(), nullifier.cell()),
         )?;
 
         let (commitment, bits) = note_commit(
@@ -507,6 +511,7 @@ impl Circuit<Fp> for IronwoodJoinSplit {
             sk: Value::unknown(),
             inputs: core::array::from_fn(|_| InputNote {
                 note: Value::unknown(),
+                g_d: Value::unknown(),
                 path: Value::unknown(),
                 scope: Value::unknown(),
             }),
@@ -514,6 +519,7 @@ impl Circuit<Fp> for IronwoodJoinSplit {
                 g_d: Value::unknown(),
                 pk_d: Value::unknown(),
                 value: Value::unknown(),
+                rho: Value::unknown(),
                 rseed: Value::unknown(),
             }),
         }

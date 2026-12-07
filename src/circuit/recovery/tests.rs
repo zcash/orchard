@@ -4,12 +4,17 @@ use crate::{
     builder::testing::arb_spendable_note,
     keys::{FullViewingKey, Scope, SpendingKey},
     note::{RandomSeed, Rho},
+    spec::{commit_ivk, mod_r_p},
     value::{NoteValue, ValueSum},
     Note, NoteVersion,
 };
-use ff::Field;
+use ff::{Field, PrimeField};
 use group::Curve;
-use halo2_proofs::{circuit::Value, dev::MockProver};
+use halo2_proofs::{
+    circuit::Value,
+    dev::{FailureLocation, MockProver, VerifyFailure},
+    plonk::Any,
+};
 use proptest::{
     strategy::{Strategy, ValueTree},
     test_runner::TestRunner,
@@ -17,8 +22,8 @@ use proptest::{
 
 use super::{
     tree::{LegacyLeaf, RecoveryPath, RecoveryTree, DEPTH},
-    Fp, InputNote, Instance, IronwoodJoinSplit, OutputNote, COMMITMENT_ROW, KEY_BYTES, NOTES,
-    PRIMARY_COLUMN, ROW_LOG, SIGHASH_BYTES,
+    Fp, InputNote, Instance, IronwoodJoinSplit, OutputNote, KEY_BYTES, NOTES, NULLIFIER_ROW,
+    PRIMARY_COLUMN, PRIMARY_LEN, ROW_LOG, SIGHASH_BYTES,
 };
 
 mod fixtures;
@@ -48,6 +53,20 @@ fn fixture_with_values(
     inputs: [u64; NOTES],
     outputs: [u64; NOTES],
     value_balance: ValueSum,
+) -> (IronwoodJoinSplit, Instance) {
+    // The statement has each output take the nullifier of the input at its own index.
+    let rho_from = core::array::from_fn(|index| index);
+    fixture_with_output_rho(inputs, outputs, value_balance, rho_from)
+}
+
+/// A join-split as [`fixture_with_values`] builds it, except that output `j` takes
+/// the nullifier of input `rho_from[j]` as its `rho`. Its seed, its commitment and
+/// the public inputs follow from that `rho`.
+fn fixture_with_output_rho(
+    inputs: [u64; NOTES],
+    outputs: [u64; NOTES],
+    value_balance: ValueSum,
+    rho_from: [usize; NOTES],
 ) -> (IronwoodJoinSplit, Instance) {
     let mut runner = TestRunner::deterministic();
     let base = |runner: &mut TestRunner, amount| {
@@ -93,13 +112,14 @@ fn fixture_with_values(
         };
         InputNote {
             note: Value::known(notes[index]),
+            g_d: Value::known(notes[index].recipient().g_d().to_affine()),
             path: Value::known(path),
             scope: Value::known(scopes[index]),
         }
     });
     let notes_out: [Note; NOTES] = core::array::from_fn(|index| {
         let (_, note, _, _) = base(&mut runner, outputs[index]);
-        let rho = Rho::from_nf_old(nullifiers[index]);
+        let rho = Rho::from_nf_old(nullifiers[rho_from[index]]);
         let seed = RandomSeed::from_bytes(*note.rseed().as_bytes(), &rho).unwrap();
         Note::from_parts(note.recipient(), note.value(), rho, seed, NoteVersion::V3).unwrap()
     });
@@ -110,6 +130,7 @@ fn fixture_with_values(
             g_d: Value::known(g_d.to_affine()),
             pk_d: Value::known(pk_d.to_affine()),
             value: Value::known(note.value()),
+            rho: Value::known(note.rho()),
             rseed: Value::known(*note.rseed()),
         }
     });
@@ -160,6 +181,41 @@ fn rejects_wrong_membership_for_a_nonzero_input() {
         .is_err());
 }
 
+/// Whether the witness satisfies every gate and every lookup, and breaks a copy
+/// constraint. A binding between two values then rejects it, and nothing else does.
+fn only_copies_fail(prover: &MockProver<Fp>) -> bool {
+    prover.verify().is_err_and(|failures| {
+        failures
+            .iter()
+            .all(|failure| matches!(failure, VerifyFailure::Permutation { .. }))
+    })
+}
+
+#[test]
+fn rejects_a_diversified_base_that_the_note_does_not_encode() {
+    let (mut circuit, instance) = join_split_fixture();
+    // The first input is under the external incoming viewing key. Open it under the
+    // internal one, with the base `[1 / ivk] pk_d`, for which the address of the note
+    // still holds. Its path, its nullifier and the outputs do not change, so only the
+    // binding of the base to the encoding of the note can reject the witness.
+    let substitute = circuit
+        .sk
+        .as_ref()
+        .zip(circuit.inputs[0].note.as_ref())
+        .map(|(sk, note)| {
+            let fvk = FullViewingKey::from(sk);
+            let ak = Fp::from_repr(fvk.to_bytes()[..KEY_BYTES].try_into().unwrap()).unwrap();
+            let rivk = fvk.rivk(Scope::Internal).inner();
+            let ivk = commit_ivk(&ak, &fvk.nk().inner(), &rivk).unwrap();
+            let pk_d = *note.recipient().pk_d().inner();
+            (pk_d * mod_r_p(ivk).invert().unwrap()).to_affine()
+        });
+    circuit.inputs[0].scope = Value::known(Scope::Internal);
+    circuit.inputs[0].g_d = substitute;
+    let prover = MockProver::run(ROW_LOG, &circuit, instance.to_halo2_instance()).unwrap();
+    assert!(only_copies_fail(&prover));
+}
+
 #[test]
 fn rejects_wrong_scope_and_requires_the_same_key_for_both_inputs() {
     let (mut circuit, instance) = join_split_fixture();
@@ -182,14 +238,45 @@ fn rejects_wrong_scope_and_requires_the_same_key_for_both_inputs() {
 }
 
 #[test]
-fn rejects_an_incorrect_output_commitment() {
+fn rejects_each_changed_primary_input() {
     let (circuit, instance) = join_split_fixture();
     let mut instances = instance.to_halo2_instance();
-    instances[PRIMARY_COLUMN][COMMITMENT_ROW + 1] += Fp::ONE;
-    assert!(MockProver::run(ROW_LOG, &circuit, instances)
+    for public in &mut instances[PRIMARY_COLUMN] {
+        *public += Fp::ONE;
+    }
+    let failures = MockProver::run(ROW_LOG, &circuit, instances)
         .unwrap()
         .verify()
-        .is_err());
+        .unwrap_err();
+    // The anchor is assigned from its public input, so its copy holds and the
+    // membership gate of each input, which both have value, reads the changed anchor.
+    let gates = failures
+        .iter()
+        .filter(|failure| matches!(failure, VerifyFailure::ConstraintNotSatisfied { .. }));
+    assert_eq!(gates.count(), NOTES);
+    // A changed nullifier or commitment breaks the copy that ties it to the circuit.
+    for row in NULLIFIER_ROW..PRIMARY_LEN {
+        let copy = VerifyFailure::Permutation {
+            column: (Any::Instance, PRIMARY_COLUMN).into(),
+            location: FailureLocation::OutsideRegion { row },
+        };
+        assert!(failures.contains(&copy), "row {row}");
+    }
+}
+
+#[test]
+fn rejects_an_output_rho_that_is_not_the_nullifier_of_its_input() {
+    // Each output takes the nullifier of the other input as its `rho`. Only the binding
+    // of an output to the input at its own index can reject the witness.
+    let rho_from = core::array::from_fn(|index| (index + 1) % NOTES);
+    let (circuit, instance) = fixture_with_output_rho(
+        FIXTURE_INPUTS,
+        FIXTURE_OUTPUTS,
+        ValueSum::from_raw(FIXTURE_BALANCE),
+        rho_from,
+    );
+    let prover = MockProver::run(ROW_LOG, &circuit, instance.to_halo2_instance()).unwrap();
+    assert!(only_copies_fail(&prover));
 }
 
 #[test]
