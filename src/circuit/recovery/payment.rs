@@ -14,7 +14,7 @@ use halo2_gadgets::{
     },
 };
 use halo2_proofs::{
-    circuit::{Layouter, Region, Value},
+    circuit::{Layouter, Region},
     plonk::{Advice, Column, ConstraintSystem, Error, Instance, Selector},
     poly::Rotation,
 };
@@ -261,7 +261,11 @@ mod tests {
     use alloc::vec::Vec;
     use ff::PrimeField;
     use halo2_proofs::plonk::bitz::Key;
-    use halo2_proofs::{circuit::SimpleFloorPlanner, dev::MockProver, plonk::Circuit};
+    use halo2_proofs::{
+        circuit::{SimpleFloorPlanner, Value},
+        dev::MockProver,
+        plonk::Circuit,
+    };
 
     const ROW_LOG: u32 = 9;
     const INPUT_AMOUNT: u64 = 9;
