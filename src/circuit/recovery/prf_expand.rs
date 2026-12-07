@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use halo2_gadgets::blake2b::{Blake2bHasher, NIBBLES_PER_BYTE};
+use halo2_gadgets::blake2b::{Blake2bHasher, CheckedNibble, NIBBLES_PER_BYTE};
 use halo2_proofs::plonk::Error;
 
 use super::{Cell, KEY_BYTES};
@@ -37,9 +37,9 @@ pub(super) const INTERNAL_RIVK_DOMAIN: u8 = 0x83;
 /// Returns the digest as eight 64-bit words.
 pub(super) fn prf_expand(
     hasher: &mut Blake2bHasher<'_, '_>,
-    key: &[Cell],
+    key: &[CheckedNibble],
     domain: u8,
-    inputs: &[&[Cell]],
+    inputs: &[&[CheckedNibble]],
 ) -> Result<Vec<Cell>, Error> {
     // Every key that the circuit expands is 32 bytes: `sk`, `rseed` or a `rivk`.
     assert_eq!(key.len(), KEY_BYTES * NIBBLES_PER_BYTE);

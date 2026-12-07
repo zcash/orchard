@@ -22,7 +22,7 @@ use crate::{
 use halo2_gadgets::{
     blake2b::{Blake2bConfig, Blake2bHasher, NIBBLES},
     ecc::chip::{CompleteCurveConfig, EccPoint},
-    utilities::reduction::ReductionConfig,
+    utilities::reduction::{CheckedBit, ReductionConfig},
 };
 
 use super::{
@@ -138,7 +138,7 @@ pub(super) fn note_commit(
     mut layouter: impl Layouter<Fp>,
     words: &[Cell],
     rcm: &[Cell],
-) -> Result<(EccPoint, Vec<Cell>), Error> {
+) -> Result<(EccPoint, Vec<CheckedBit>), Error> {
     let bits = reduction.limb_bits(layouter.namespace(|| "encoded V3 note"), words)?;
     let blinder = reduction.limb_bits(layouter.namespace(|| "derived blinder bits"), rcm)?;
     // The PRF absorbs the full canonical encodings of rho and psi. Sinsemilla
@@ -164,7 +164,7 @@ pub(super) fn base_bits(
     reduction: &ReductionConfig,
     mut layouter: impl Layouter<Fp>,
     value: &Cell,
-) -> Result<Vec<Cell>, Error> {
+) -> Result<Vec<CheckedBit>, Error> {
     let words = reduction.base_words(layouter.namespace(|| "canonical base encoding"), value)?;
     let mut bits = reduction.limb_bits(layouter.namespace(|| "base bits"), &words)?;
     bits.truncate(L_ORCHARD_BASE);
@@ -177,7 +177,7 @@ fn point_bits(
     reduction: &ReductionConfig,
     mut layouter: impl Layouter<Fp>,
     point: &EccPoint,
-) -> Result<Vec<Cell>, Error> {
+) -> Result<Vec<CheckedBit>, Error> {
     let mut bits = base_bits(reduction, layouter.namespace(|| "x bits"), &point.x())?;
     let y = reduction.base_words(layouter.namespace(|| "canonical y"), &point.y())?;
     let y = reduction.limb_bits(layouter.namespace(|| "y parity"), &y[..1])?;
@@ -190,7 +190,7 @@ pub(super) fn bind_point_encoding(
     reduction: &ReductionConfig,
     mut layouter: impl Layouter<Fp>,
     point: &EccPoint,
-    encoded: &[Cell],
+    encoded: &[CheckedBit],
 ) -> Result<(), Error> {
     let expected = point_bits(reduction, layouter.namespace(|| "point bits"), point)?;
     assert_eq!(encoded.len(), POINT_BITS);

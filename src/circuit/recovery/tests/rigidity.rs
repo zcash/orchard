@@ -592,14 +592,15 @@ const NOT_PINNED: [(&str, Rejection); 6] = [
     ("remainder limb", Rejection::Later),
 ];
 
-/// The sites with a range check: every nibble that a hash takes as input,
-/// adds or exclusive-ors.
-const CONFINED: [&str; 5] = [
+/// The sites confined by a lookup: BLAKE2b nibbles and the Sinsemilla
+/// symbol, whose generator lookup now shares its assignment row.
+const CONFINED: [&str; 6] = [
     "XOR",
     "encoded nibble",
     "high bit",
     "preimage nibble",
     "sum nibble",
+    "symbol",
 ];
 
 /// A gate, a lookup or a copy on its own cell pins every value that a gadget

@@ -133,6 +133,6 @@ debug = true
 # The `recovery-circuit` tests use the PLONK-FRI backend from Halo 2 PR #1016, and the
 # recovery gadgets from Halo 2 PR #1019 stacked on it.
 [patch.crates-io]
-halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "6b51469bd933db2e335e8bde00c3a52867abbe9c" }
-halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "6b51469bd933db2e335e8bde00c3a52867abbe9c" }
-halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "6b51469bd933db2e335e8bde00c3a52867abbe9c" }
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "a31b6e8e9958fd31a80a99a944f448ab9965bbcd" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "a31b6e8e9958fd31a80a99a944f448ab9965bbcd" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "a31b6e8e9958fd31a80a99a944f448ab9965bbcd" }
