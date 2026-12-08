@@ -30,12 +30,19 @@ impl Bundle {
     /// See [`BundleVersion`] for the choice of `bundle_version`.
     ///
     /// `value_sum` is represented as `(magnitude, is_negative)`.
+    ///
+    /// An absent `anchor` marks the bundle's anchor as deferred to proving time
+    /// ([ZIP 374]): the bundle then carries the empty-tree root as a placeholder, and
+    /// reports the deferral through [`Bundle::anchor_deferred`] until an Updater installs
+    /// the real anchor.
+    ///
+    /// [ZIP 374]: https://zips.z.cash/zip-0374
     pub fn parse(
         actions: Vec<Action>,
         flags: u8,
         bundle_version: BundleVersion,
         value_sum: (u64, bool),
-        anchor: [u8; 32],
+        anchor: Option<[u8; 32]>,
         zkproof: Option<Vec<u8>>,
         bsk: Option<[u8; 32]>,
     ) -> Result<Self, ParseError> {
@@ -61,9 +68,14 @@ impl Bundle {
             )
         };
 
-        let anchor = Anchor::from_bytes(anchor)
-            .into_option()
-            .ok_or(ParseError::InvalidAnchor)?;
+        let anchor_deferred = anchor.is_none();
+
+        let anchor = match anchor {
+            Some(anchor) => Anchor::from_bytes(anchor)
+                .into_option()
+                .ok_or(ParseError::InvalidAnchor)?,
+            None => Anchor::empty_tree(),
+        };
 
         let zkproof = zkproof.map(Proof::new);
 
@@ -78,10 +90,7 @@ impl Bundle {
             bundle_version,
             value_sum,
             anchor,
-            // A parsed bundle always reports a non-deferred anchor: absence on the wire
-            // is resolved by the caller before parsing, and tracked separately for
-            // re-serialization.
-            anchor_deferred: false,
+            anchor_deferred,
             zkproof,
             bsk,
         })

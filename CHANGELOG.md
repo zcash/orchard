@@ -32,6 +32,10 @@ and this project adheres to Rust's notion of
   use `orchard::Anchor`; `EffectsOnly` uses `Option<orchard::Anchor>`.
   `Bundle::anchor` and the effects-only constructor use that representation.
 - Authorization mappers that preserve anchors require equal anchor types.
+- `orchard::pczt::Bundle::parse` takes its `anchor` as an `Option<[u8; 32]>`.
+  An absent anchor yields a bundle whose anchor is deferred (ZIP 374); it
+  previously had to be replaced by a placeholder before parsing, which cleared
+  the deferral.
 - `Bundle::prepare`, `Bundle::apply_signatures`,
   `Bundle::<Unbound>::apply_binding_signature`, `pczt::Bundle::finalize_io`, and
   `BatchValidator::add_bundle` retain the shared-digest convention and are now thin

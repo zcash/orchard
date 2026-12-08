@@ -92,9 +92,7 @@ pub struct Bundle {
     /// ([ZIP 374]): [`anchor`](Self::anchor) then carries the empty-tree root purely as
     /// a placeholder that a PCZT serializer must emit as ABSENT, and the real spends'
     /// `witness` fields are `None`; the real anchor and witnesses are installed through
-    /// the PCZT Updater role before proving. Always `false` for a parsed bundle (a
-    /// serializer re-emitting a parsed bundle tracks the wire anchor's absence
-    /// separately).
+    /// the PCZT Updater role before proving. Set for a bundle parsed without an anchor.
     ///
     /// [ZIP 374]: https://zips.z.cash/zip-0374
     // TODO: Fold this flag into the `anchor` field as an `Option<Anchor>` (`None` =
@@ -1220,7 +1218,7 @@ mod tests {
                     0b0000_0100,
                     pr,
                     (0, false),
-                    anchor.to_bytes(),
+                    Some(anchor.to_bytes()),
                     None,
                     None,
                 ),
@@ -1233,7 +1231,7 @@ mod tests {
             0b0000_0100,
             BundleVersion::ironwood_v3(),
             (0, false),
-            anchor.to_bytes(),
+            Some(anchor.to_bytes()),
             None,
             None,
         )
@@ -1254,7 +1252,7 @@ mod tests {
             0b0000_0011,
             BundleVersion::orchard_v3(),
             (0, false),
-            anchor.to_bytes(),
+            Some(anchor.to_bytes()),
             None,
             None,
         )
@@ -1276,7 +1274,7 @@ mod tests {
         let bundle_version = BundleVersion::ironwood_v3();
         let pczt_bundle = ironwood_output_pczt_bundle(UnwrapErr(SysRng));
         let flags = pczt_bundle.flags.to_byte(bundle_version).unwrap();
-        let anchor = pczt_bundle.anchor.to_bytes();
+        let anchor = Some(pczt_bundle.anchor.to_bytes());
         let actions = pczt_bundle.actions;
 
         let parsed = super::Bundle::parse(
@@ -1300,7 +1298,7 @@ mod tests {
         let bundle_version = BundleVersion::ironwood_v3();
         let pczt_bundle = ironwood_output_pczt_bundle(UnwrapErr(SysRng));
         let flags = pczt_bundle.flags.to_byte(bundle_version).unwrap();
-        let anchor = pczt_bundle.anchor.to_bytes();
+        let anchor = Some(pczt_bundle.anchor.to_bytes());
         let mut actions = pczt_bundle.actions;
         actions[0].output.note_version = NoteVersion::V2;
 
