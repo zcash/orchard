@@ -39,7 +39,7 @@ fn original_derive(value: ValueSum, rcv: ValueCommitTrapdoor) -> ValueCommitment
     } else {
         scalar
     };
-    ValueCommitment(v * scalar + r * rcv.0)
+    ValueCommitment::from_point(v * scalar + r * rcv.0)
 }
 
 // Preserve the previous public-value implementation as an independent oracle.
@@ -57,7 +57,7 @@ fn double_and_add(value: ValueSum) -> ValueCommitment {
             }
         },
     );
-    ValueCommitment(if value.0.is_negative() {
+    ValueCommitment::from_point(if value.0.is_negative() {
         -commitment
     } else {
         commitment
