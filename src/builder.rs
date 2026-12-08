@@ -974,13 +974,13 @@ impl Builder {
         note: Note,
         merkle_path: MerklePath,
     ) -> Result<(), SpendError> {
+        if !self.flags.spends_enabled() {
+            return Err(SpendError::SpendsDisabled);
+        }
         let anchor = match &self.anchor {
             BuilderAnchor::Fixed(anchor) => anchor,
             BuilderAnchor::Deferred => return Err(SpendError::AnchorDeferred),
         };
-        if !self.flags.spends_enabled() {
-            return Err(SpendError::SpendsDisabled);
-        }
 
         let spend = SpendInfo::new(fvk, note, merkle_path).ok_or(SpendError::FvkMismatch)?;
 
@@ -1007,11 +1007,11 @@ impl Builder {
         fvk: FullViewingKey,
         note: Note,
     ) -> Result<(), SpendError> {
-        if !matches!(self.anchor, BuilderAnchor::Deferred) {
-            return Err(SpendError::WitnessRequired);
-        }
         if !self.flags.spends_enabled() {
             return Err(SpendError::SpendsDisabled);
+        }
+        if !matches!(self.anchor, BuilderAnchor::Deferred) {
+            return Err(SpendError::WitnessRequired);
         }
 
         let spend = SpendInfo::unwitnessed(fvk, note).ok_or(SpendError::FvkMismatch)?;
@@ -2555,6 +2555,51 @@ mod tests {
                 prop_assert!(matches!(result, Err(ProverError::WitnessAnchorMismatch)));
                 prop_assert!(bundle.zkproof.is_none());
             }
+        }
+    }
+
+    proptest! {
+        /// A builder with spends disabled refuses every spend with `SpendsDisabled`,
+        /// before checking the spend's witness against the anchor or the builder's
+        /// deferral.
+        #[test]
+        fn spends_disabled_is_checked_before_the_anchor(
+            (sk, note, merkle_path, _anchor) in testing::arb_spendable_note(
+                NoteValue::from_raw(DEFERRED_SPEND_VALUE),
+                BundleVersion::ironwood_v3().note_version(),
+            ),
+        ) {
+            let fvk = FullViewingKey::from(&sk);
+            let bundle_version = BundleVersion::ironwood_v3();
+
+            // The empty-tree anchor differs from the note's, so an anchor check would fail.
+            let mut anchored = Builder::new(
+                BundleType::DEFAULT,
+                bundle_version,
+                Flags::SPENDS_DISABLED,
+                Anchor::empty_tree(),
+            )
+            .unwrap();
+            prop_assert_eq!(
+                anchored.add_spend(fvk.clone(), note, merkle_path.clone()),
+                Err(SpendError::SpendsDisabled)
+            );
+            prop_assert_eq!(
+                anchored.add_spend_unwitnessed(fvk.clone(), note),
+                Err(SpendError::SpendsDisabled)
+            );
+
+            let mut deferred = Builder::new_with_anchor_deferred(
+                BundleType::DEFAULT,
+                bundle_version,
+                Flags::SPENDS_DISABLED,
+                TxVersion::V6,
+            )
+            .unwrap();
+            prop_assert_eq!(
+                deferred.add_spend(fvk, note, merkle_path),
+                Err(SpendError::SpendsDisabled)
+            );
         }
     }
 

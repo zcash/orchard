@@ -24,6 +24,13 @@ and this project adheres to Rust's notion of
   it previously produced a proof that would not verify. This also applies to
   bundles whose anchor was never deferred.
 
+### Fixed
+- `orchard::builder::Builder::{add_spend, add_spend_unwitnessed}` return
+  `SpendError::SpendsDisabled` on a builder with spends disabled, as before
+  anchor deferral was added. They returned `AnchorDeferred` or
+  `WitnessRequired` instead when the spend did not match the builder's anchor
+  mode.
+
 ## [0.17.0-pre.0] - 2026-12-08
 
 ### Added
