@@ -28,9 +28,20 @@ impl Updater<'_> {
 
     /// Installs the real bundle anchor for a deferred-anchor bundle (ZIP 374), replacing
     /// the empty-tree placeholder and clearing the deferral so the Prover uses this anchor.
-    pub fn set_anchor(&mut self, anchor: Anchor) {
+    ///
+    /// Returns [`UpdaterError::AnchorNotDeferred`] if the bundle's anchor is not deferred,
+    /// including when it was already installed, and [`UpdaterError::AlreadyProven`] if the
+    /// bundle already has a proof, which commits to the previous anchor.
+    pub fn set_anchor(&mut self, anchor: Anchor) -> Result<(), UpdaterError> {
+        if !self.0.anchor_deferred {
+            return Err(UpdaterError::AnchorNotDeferred);
+        }
+        if self.0.zkproof.is_some() {
+            return Err(UpdaterError::AlreadyProven);
+        }
         self.0.anchor = anchor;
         self.0.anchor_deferred = false;
+        Ok(())
     }
 
     /// Updates the action at the given index with information provided in the given
@@ -90,6 +101,10 @@ impl ActionUpdater<'_> {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum UpdaterError {
+    /// The bundle already has a proof, which commits to its current anchor.
+    AlreadyProven,
+    /// The bundle's anchor is not deferred, so it cannot be replaced.
+    AnchorNotDeferred,
     /// An out-of-bounds index was provided when looking up an action.
     InvalidIndex,
 }
@@ -97,6 +112,15 @@ pub enum UpdaterError {
 impl fmt::Display for UpdaterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            UpdaterError::AlreadyProven => {
+                write!(f, "the bundle already has a proof for its current anchor")
+            }
+            UpdaterError::AnchorNotDeferred => {
+                write!(
+                    f,
+                    "the bundle's anchor is not deferred, so it cannot be replaced"
+                )
+            }
             UpdaterError::InvalidIndex => write!(f, "Action index is out-of-bounds"),
         }
     }

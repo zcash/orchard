@@ -36,6 +36,11 @@ and this project adheres to Rust's notion of
   An absent anchor yields a bundle whose anchor is deferred (ZIP 374); it
   previously had to be replaced by a placeholder before parsing, which cleared
   the deferral.
+- `orchard::pczt::Updater::set_anchor` returns `Result<(), UpdaterError>`. It
+  refuses a bundle whose anchor is not deferred, including a second call, with
+  the new `UpdaterError::AnchorNotDeferred`, and a bundle that already has a
+  proof with the new `UpdaterError::AlreadyProven`. It previously replaced any
+  bundle's anchor and kept a proof made for the previous one.
 - `Bundle::prepare`, `Bundle::apply_signatures`,
   `Bundle::<Unbound>::apply_binding_signature`, `pczt::Bundle::finalize_io`, and
   `BatchValidator::add_bundle` retain the shared-digest convention and are now thin

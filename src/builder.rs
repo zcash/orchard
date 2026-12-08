@@ -2282,7 +2282,7 @@ mod tests {
         },
         note::{NoteVersion, Nullifier, Rho},
         note_encryption::OrchardDomain,
-        pczt::{ProverError, VerifyError},
+        pczt::{ProverError, UpdaterError, VerifyError},
         tree::{MerklePath, EMPTY_ROOTS},
         value::NoteValue,
         Address, Anchor, Note,
@@ -2464,6 +2464,59 @@ mod tests {
         }
     }
 
+    proptest! {
+        /// The Updater installs the anchor once, and only before proving: a second call, a
+        /// call on a bundle whose anchor was fixed at construction, and a call on a proven
+        /// bundle are refused, leaving the anchor unchanged.
+        #[test]
+        fn set_anchor_refuses_a_fixed_or_proven_anchor(
+            (sk, note, merkle_path, anchor) in testing::arb_spendable_note(
+                NoteValue::from_raw(DEFERRED_SPEND_VALUE),
+                BundleVersion::orchard_v3().note_version(),
+            ),
+            builder in testing::arb_deferred_anchor_builder(),
+            second_builder in testing::arb_deferred_anchor_builder(),
+            build_seed in any::<[u8; 32]>(),
+        ) {
+            let other_anchor = Anchor::empty_tree();
+
+            let (mut installed, _) = build_deferred(&sk, note, builder, build_seed);
+            installed.update_with(|mut u| u.set_anchor(anchor)).unwrap();
+            prop_assert!(matches!(
+                installed.update_with(|mut u| u.set_anchor(other_anchor)),
+                Err(UpdaterError::AnchorNotDeferred)
+            ));
+            prop_assert_eq!(installed.anchor, anchor);
+
+            let (mut proven, _) = build_deferred(&sk, note, second_builder, build_seed);
+            proven.zkproof = Some(crate::Proof::new(vec![]));
+            prop_assert!(matches!(
+                proven.update_with(|mut u| u.set_anchor(anchor)),
+                Err(UpdaterError::AlreadyProven)
+            ));
+            prop_assert!(proven.anchor_deferred);
+
+            let fvk = FullViewingKey::from(&sk);
+            let bundle_version = BundleVersion::orchard_v3();
+            let mut anchored = Builder::new(
+                BundleType::DEFAULT,
+                bundle_version,
+                bundle_version.default_flags(),
+                anchor,
+            )
+            .unwrap();
+            anchored.add_spend(fvk, note, merkle_path).unwrap();
+            let (mut anchored, _) = anchored
+                .build_for_pczt(StdRng::from_seed(build_seed))
+                .unwrap();
+            prop_assert!(matches!(
+                anchored.update_with(|mut u| u.set_anchor(other_anchor)),
+                Err(UpdaterError::AnchorNotDeferred)
+            ));
+            prop_assert_eq!(anchored.anchor, anchor);
+        }
+    }
+
     /// An in-memory build proves against its anchor immediately, so a deferred-anchor
     /// bundle refuses it.
     #[test]
@@ -2541,10 +2594,7 @@ mod tests {
 
             // The Updater installs the real anchor (clearing the deferral) and the witness.
             bundle
-                .update_with(|mut u| {
-                    u.set_anchor(real_anchor);
-                    Ok(())
-                })
+                .update_with(|mut u| u.set_anchor(real_anchor))
                 .unwrap();
             bundle
                 .update_with(|mut u| {
