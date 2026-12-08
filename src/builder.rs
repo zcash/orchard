@@ -2282,7 +2282,7 @@ mod tests {
         },
         note::{NoteVersion, Nullifier, Rho},
         note_encryption::OrchardDomain,
-        pczt::{ProverError, UpdaterError, VerifyError},
+        pczt::{ProverError, TxExtractorError, UpdaterError, VerifyError},
         tree::{MerklePath, EMPTY_ROOTS},
         value::NoteValue,
         Address, Anchor, Note,
@@ -2600,6 +2600,33 @@ mod tests {
                 deferred.add_spend(fvk, note, merkle_path),
                 Err(SpendError::SpendsDisabled)
             );
+        }
+    }
+
+    proptest! {
+        /// A deferred bundle's effects have no anchor, rather than the placeholder, until
+        /// the anchor is installed; extraction refuses the bundle while it is deferred.
+        #[test]
+        fn extraction_reports_a_deferred_anchor(
+            (sk, note, _merkle_path, anchor) in testing::arb_spendable_note(
+                NoteValue::from_raw(DEFERRED_SPEND_VALUE),
+                BundleVersion::orchard_v3().note_version(),
+            ),
+            builder in testing::arb_deferred_anchor_builder(),
+            build_seed in any::<[u8; 32]>(),
+        ) {
+            let (mut bundle, _) = build_deferred(&sk, note, builder, build_seed);
+
+            let effects = bundle.extract_effects::<i64>().unwrap().unwrap();
+            prop_assert_eq!(effects.anchor(), &None);
+            prop_assert!(matches!(
+                bundle.extract::<i64>(),
+                Err(TxExtractorError::AnchorDeferred)
+            ));
+
+            bundle.update_with(|mut u| u.set_anchor(anchor)).unwrap();
+            let effects = bundle.extract_effects::<i64>().unwrap().unwrap();
+            prop_assert_eq!(effects.anchor(), &Some(anchor));
         }
     }
 

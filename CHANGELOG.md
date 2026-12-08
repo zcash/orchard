@@ -47,6 +47,11 @@ and this project adheres to Rust's notion of
   deferred-anchor documentation already said the Prover performed this check;
   it previously produced a proof that would not verify. This also applies to
   bundles whose anchor was never deferred.
+- `orchard::pczt::Bundle::extract_effects` gives a deferred-anchor bundle no
+  anchor, rather than the empty-tree placeholder, and
+  `orchard::pczt::Bundle::extract` refuses a deferred-anchor bundle with
+  actions with the new `TxExtractorError::AnchorDeferred`, rather than
+  `MissingProof`.
 
 ### Fixed
 - `orchard::builder::Builder::{add_spend, add_spend_unwitnessed}` return
