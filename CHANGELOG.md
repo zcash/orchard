@@ -26,6 +26,18 @@ and this project adheres to Rust's notion of
 - `orchard::bundle::BatchError::SighashCountMismatch`
 - `orchard::value::ValueCommitment::derive_public`, a variable-time commitment
   constructor for public values with a zero trapdoor.
+- `orchard::tree::MerkleHashOrchard` now overrides
+  `incrementalmerkletree::Hashable::combine_pairs`. It returns the same nodes as
+  `Hashable::combine` for each pair, in variable time. With the `multicore`
+  feature flag, it hashes large batches on the current `rayon` thread pool.
+- `runtime-precomputation` feature flag, which enables the `merkle-table`
+  feature of `sinsemilla`. The first Merkle hash or incoming viewing key
+  derivation then builds lookup tables of at least 3473408 bytes, which are
+  kept until the process exits. Incoming viewing key derivation reads these
+  tables at indices taken from the secret `nk`, so hardware signers should
+  leave the feature flag off.
+- `orchard::tree::testing::arb_merkle_hash`, behind the `test-dependencies`
+  feature flag.
 
 ### Changed
 - `bundle::Authorization` requires an `Anchor` associated type. Complete states
@@ -44,6 +56,11 @@ and this project adheres to Rust's notion of
 - `ValueCommitment::derive` reuses the precomputed value-commitment generators
   instead of deriving them with hash-to-curve on each call. Its scalar
   multiplication is unchanged.
+- Migrated to `incrementalmerkletree 0.9.1`, `sinsemilla 0.2.1`.
+- The `multicore` feature flag now enables the `std` feature flag and the
+  `rayon` dependency, so it can no longer be enabled in a `no_std` build.
+- `orchard::tree::MerkleHashOrchard::combine_batch` now runs in variable time.
+  It returns the same nodes as before. Use it only for public tree nodes.
 
 ## [0.16.0] - 2026-09-29
 
