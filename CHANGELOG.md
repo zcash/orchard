@@ -12,6 +12,11 @@ and this project adheres to Rust's notion of
   An absent anchor yields a bundle whose anchor is deferred (ZIP 374); it
   previously had to be replaced by a placeholder before parsing, which cleared
   the deferral.
+- `orchard::pczt::Updater::set_anchor` returns `Result<(), UpdaterError>`. It
+  refuses a bundle whose anchor is not deferred, including a second call, with
+  the new `UpdaterError::AnchorNotDeferred`, and a bundle that already has a
+  proof with the new `UpdaterError::AlreadyProven`. It previously replaced any
+  bundle's anchor and kept a proof made for the previous one.
 
 ## [0.17.0-pre.0] - 2026-12-08
 
