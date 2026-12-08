@@ -2407,6 +2407,63 @@ mod tests {
         }
     }
 
+    /// The value of the note spent by the deferred-anchor fixtures below; any non-zero value
+    /// works, as a zero-valued spend is exempt from the witness-to-anchor check.
+    const DEFERRED_SPEND_VALUE: u64 = 10_000;
+
+    /// Builds, for a PCZT, a deferred-anchor bundle spending `note` (owned by `sk`) back to
+    /// its owner, returning the bundle and the index of the real spend's action.
+    fn build_deferred(
+        sk: &SpendingKey,
+        note: Note,
+        mut builder: Builder,
+        build_seed: [u8; 32],
+    ) -> (crate::pczt::Bundle, usize) {
+        let fvk = FullViewingKey::from(sk);
+        let recipient = fvk.address_at(0u32, Scope::External);
+        builder.add_spend_unwitnessed(fvk.clone(), note).unwrap();
+        builder
+            .add_change_output(fvk, None, recipient, note.value(), [0u8; 512])
+            .unwrap();
+        let (bundle, meta) = builder
+            .build_for_pczt(StdRng::from_seed(build_seed))
+            .unwrap();
+        (bundle, meta.spend_action_index(0).unwrap())
+    }
+
+    proptest! {
+        /// Parsing a bundle without an anchor keeps it deferred, so a serialization round
+        /// trip cannot make the Prover use the placeholder; parsing one with an anchor fixes
+        /// it.
+        #[test]
+        fn parse_keeps_an_absent_anchor_deferred(
+            (sk, note, _merkle_path, anchor) in testing::arb_spendable_note(
+                NoteValue::from_raw(DEFERRED_SPEND_VALUE),
+                BundleVersion::orchard_v3().note_version(),
+            ),
+            builder in testing::arb_deferred_anchor_builder(),
+            build_seed in any::<[u8; 32]>(),
+            wire_anchor_present in any::<bool>(),
+        ) {
+            let (bundle, _) = build_deferred(&sk, note, builder, build_seed);
+            let flags = bundle.flag_byte();
+            let parsed = crate::pczt::Bundle::parse(
+                bundle.actions,
+                flags,
+                BundleVersion::orchard_v3(),
+                (0, false),
+                wire_anchor_present.then(|| anchor.to_bytes()),
+                None,
+                None,
+            )
+            .unwrap();
+
+            prop_assert_eq!(parsed.anchor_deferred, !wire_anchor_present);
+            let expected = if wire_anchor_present { anchor } else { Anchor::empty_tree() };
+            prop_assert_eq!(parsed.anchor, expected);
+        }
+    }
+
     /// An in-memory build proves against its anchor immediately, so a deferred-anchor
     /// bundle refuses it.
     #[test]

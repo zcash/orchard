@@ -7,6 +7,12 @@ and this project adheres to Rust's notion of
 
 ## [Unreleased]
 
+### Changed
+- `orchard::pczt::Bundle::parse` takes its `anchor` as an `Option<[u8; 32]>`.
+  An absent anchor yields a bundle whose anchor is deferred (ZIP 374); it
+  previously had to be replaced by a placeholder before parsing, which cleared
+  the deferral.
+
 ## [0.17.0-pre.0] - 2026-12-08
 
 ### Added
