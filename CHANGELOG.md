@@ -41,6 +41,12 @@ and this project adheres to Rust's notion of
   the new `UpdaterError::AnchorNotDeferred`, and a bundle that already has a
   proof with the new `UpdaterError::AlreadyProven`. It previously replaced any
   bundle's anchor and kept a proof made for the previous one.
+- `orchard::pczt::Bundle::create_proof` returns the new
+  `ProverError::WitnessAnchorMismatch`, before proving, if a spend of non-zero
+  value has a `witness` that does not root its note to the bundle's anchor. The
+  deferred-anchor documentation already said the Prover performed this check;
+  it previously produced a proof that would not verify. This also applies to
+  bundles whose anchor was never deferred.
 - `Bundle::prepare`, `Bundle::apply_signatures`,
   `Bundle::<Unbound>::apply_binding_signature`, `pczt::Bundle::finalize_io`, and
   `BatchValidator::add_bundle` retain the shared-digest convention and are now thin

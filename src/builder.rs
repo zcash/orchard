@@ -2517,6 +2517,47 @@ mod tests {
         }
     }
 
+    proptest! {
+        // Each case that matches the anchor creates a real proof.
+        #![proptest_config(ProptestConfig::with_cases(8))]
+
+        /// Once the anchor and witness are installed, the Prover proves the spend if the
+        /// witness roots the note to the anchor, and otherwise refuses it before proving,
+        /// leaving the bundle without a proof.
+        #[test]
+        fn create_proof_checks_the_witness_against_the_anchor(
+            (sk, note, merkle_path, anchor) in testing::arb_spendable_note(
+                NoteValue::from_raw(DEFERRED_SPEND_VALUE),
+                BundleVersion::orchard_v3().note_version(),
+            ),
+            builder in testing::arb_deferred_anchor_builder(),
+            build_seed in any::<[u8; 32]>(),
+            anchor_matches in any::<bool>(),
+        ) {
+            let pk = crate::cached_test_keys(OrchardCircuitVersion::PostNu6_3).proving_key();
+            let (mut bundle, spend_index) = build_deferred(&sk, note, builder, build_seed);
+            let installed = if anchor_matches { anchor } else { Anchor::empty_tree() };
+            bundle
+                .update_with(|mut u| {
+                    u.set_anchor(installed)?;
+                    u.update_action_with(spend_index, |mut a| {
+                        a.set_spend_witness(merkle_path);
+                        Ok(())
+                    })
+                })
+                .unwrap();
+
+            let result = bundle.create_proof(pk, StdRng::from_seed(build_seed));
+            if anchor_matches {
+                prop_assert!(result.is_ok());
+                prop_assert!(bundle.zkproof.is_some());
+            } else {
+                prop_assert!(matches!(result, Err(ProverError::WitnessAnchorMismatch)));
+                prop_assert!(bundle.zkproof.is_none());
+            }
+        }
+    }
+
     /// An in-memory build proves against its anchor immediately, so a deferred-anchor
     /// bundle refuses it.
     #[test]
