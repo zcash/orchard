@@ -47,6 +47,13 @@ and this project adheres to Rust's notion of
   deferred-anchor documentation already said the Prover performed this check;
   it previously produced a proof that would not verify. This also applies to
   bundles whose anchor was never deferred.
+
+### Fixed
+- `orchard::builder::Builder::{add_spend, add_spend_unwitnessed}` return
+  `SpendError::SpendsDisabled` on a builder with spends disabled, as before
+  anchor deferral was added. They returned `AnchorDeferred` or
+  `WitnessRequired` instead when the spend did not match the builder's anchor
+  mode.
 - `Bundle::prepare`, `Bundle::apply_signatures`,
   `Bundle::<Unbound>::apply_binding_signature`, `pczt::Bundle::finalize_io`, and
   `BatchValidator::add_bundle` retain the shared-digest convention and are now thin
