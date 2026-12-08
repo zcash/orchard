@@ -18,7 +18,7 @@ use super::{
         fixture_with_output_rho, fixture_with_values, join_split_fixture, FIXTURE_BALANCE,
         FIXTURE_INPUTS, FIXTURE_OUTPUTS,
     },
-    proof::{key_from_fixture, paths},
+    proof::RecoveryKey,
     Fp, KEY_BYTES, NOTES, NULLIFIER_ROW, PRIMARY_COLUMN, PRIMARY_LEN, ROW_LOG,
 };
 
@@ -41,32 +41,22 @@ fn zero_value_input_can_omit_membership() {
     let instances = instance.to_halo2_instance();
     let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
     fixture.assert_satisfied();
-    let key = key_from_fixture::<true>(&fixture);
-    let anchor = instance.anchor.root;
-    let proof = key
-        .prove(
-            &fixture.plonk_fixture(),
-            &instances,
-            anchor,
-            &paths(&circuit),
-        )
-        .unwrap();
-    assert!(key.verify(&instances, anchor, &proof));
+    let key = RecoveryKey::from_circuit(&circuit).unwrap();
+    let proof = key.prove(&circuit, &instance).unwrap();
+    assert!(key.verify(&instance, &proof));
 }
 
 #[test]
 fn rejects_wrong_membership_for_a_nonzero_input() {
     let (circuit, instance) = join_split_fixture();
-    let circuit = circuit.with_blake2b::<true>();
+    let mut circuit = circuit.with_blake2b::<true>();
     let instances = instance.to_halo2_instance();
     let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
     fixture.assert_satisfied();
-    let key = key_from_fixture::<true>(&fixture);
-    let mut paths = paths(&circuit);
-    paths[1].position ^= 1;
-    let anchor = instance.anchor.root;
-    let result = key.prove(&fixture.plonk_fixture(), &instances, anchor, &paths);
-    assert!(result.is_err() || !key.verify(&instances, anchor, &result.unwrap()));
+    let key = RecoveryKey::from_circuit(&circuit).unwrap();
+    circuit.inputs[1].path.as_mut().unwrap().position ^= 1;
+    let result = key.prove(&circuit, &instance);
+    assert!(result.is_err() || !key.verify(&instance, &result.unwrap()));
 }
 
 /// Whether the witness satisfies every gate and every lookup, and breaks a copy

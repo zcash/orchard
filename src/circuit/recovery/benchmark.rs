@@ -3,27 +3,20 @@
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 
-use halo2_proofs::{
-    dev::{plonk_fixture::synthesize_advice, MockProver},
-    plonk::{
-        bitz::{Digest, Key, Proof},
-        Error,
-    },
-};
+use halo2_proofs::{dev::MockProver, plonk::bitz::Proof};
 
 use super::{
     fixture::join_split_fixture,
-    proof::{key_from_fixture, paths},
+    proof::{paths, RecoveryKey},
     tree::RecoveryPath,
-    Fp, IronwoodJoinSplit, NOTES, ROW_LOG,
+    Fp, IronwoodJoinSplit, INSTANCE_COLUMNS, NOTES, ROW_LOG,
 };
 
 /// The two-input, two-output recovery witness and its compiled Hinoki key.
 pub struct RecoveryBenchmarkFixture {
     circuit: IronwoodJoinSplit<true>,
-    key: Key,
-    instances: Vec<Vec<Fp>>,
-    anchor: Digest,
+    key: RecoveryKey,
+    instances: [Vec<Fp>; INSTANCE_COLUMNS],
     paths: [RecoveryPath; NOTES],
 }
 
@@ -43,31 +36,29 @@ impl RecoveryBenchmarkFixture {
         let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone())
             .expect("recovery fixture synthesis must succeed");
         fixture.assert_satisfied();
-        let key = key_from_fixture::<true>(&fixture);
-        let paths = paths(&circuit);
+        let key = RecoveryKey::from_circuit(&circuit).expect("compile recovery for Hinoki");
+        let paths = paths(&circuit).expect("membership witness");
         Self {
             circuit,
             key,
-            instances,
-            anchor: instance.anchor.root,
+            instances: instances.try_into().expect("recovery instance columns"),
             paths,
         }
     }
 
-    /// Synthesize fresh advice for the prepared circuit and instance.
-    pub fn synthesize(&self) -> Result<Vec<Vec<Fp>>, Error> {
-        synthesize_advice(ROW_LOG, &self.circuit, &self.instances)
-    }
-
-    /// Generate a proof using synthesized advice and the prepared key.
-    pub fn prove(&self, advice: &[Vec<Fp>]) -> Result<Proof, String> {
-        self.key
-            .prove_with_advice(advice, &self.instances, self.anchor, &self.paths)
+    /// Synthesize advice and generate a proof using the prepared key.
+    pub fn prove(&self) -> Result<Proof, String> {
+        self.key.prove_with_paths(
+            &self.circuit,
+            &self.instances.each_ref().map(Vec::as_slice),
+            &self.paths,
+        )
     }
 
     /// Decode a proof and verify it against the public inputs and BLAKE3 anchor.
     pub fn decode_and_verify(&self, bytes: &[u8]) -> bool {
-        Proof::from_bytes(&self.key, bytes)
-            .is_some_and(|proof| self.key.verify(&self.instances, self.anchor, &proof))
+        let key = self.key.key();
+        Proof::from_bytes(key, bytes)
+            .is_some_and(|proof| key.verify(&self.instances.each_ref().map(Vec::as_slice), &proof))
     }
 }

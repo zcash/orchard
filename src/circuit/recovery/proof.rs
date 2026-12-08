@@ -1,25 +1,25 @@
 //! Hinoki parameters and the interface between the circuit and its proof.
 
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 
-use crate::note::PRF_EXPAND_PERSONALIZATION;
-use halo2_gadgets::blake2b::DIGEST_WORDS;
-use halo2_proofs::{
-    dev::{
-        plonk_fixture::{advice_column_index, PlonkFixture},
-        MockProver,
-    },
-    plonk::{
-        bitz::{Blake2bCall, CellAddress, Key, OpeningProfile},
-        ConstraintSystem,
-    },
+use halo2_proofs::plonk::bitz::{InstanceShape, InstanceValue, Key, OpeningProfile, Proof};
+
+use super::{
+    tree::{RecoveryPath, ROOT_LIMB_BYTES},
+    Fp, Instance, IronwoodJoinSplit, BALANCE_COLUMN, BALANCE_ROW, COMMITMENT_ROW, INSTANCE_COLUMNS,
+    NOTES, NULLIFIER_ROW, PRIMARY_COLUMN, PRIMARY_LEN, ROOT_LIMBS, ROOT_ROW, ROW_LOG,
+    SIGHASH_COLUMN, SIGHASH_WORDS, SIGHASH_WORD_BYTES,
 };
 
-use super::{payment::LEAF_REGION, tree::RecoveryPath, Config, Fp, IronwoodJoinSplit, NOTES};
+mod binary;
+mod layout;
+mod preimages;
+pub(super) use layout::Blake2bCall;
 
-const LEAF_FIELDS: usize = 3;
-/// Four shared key derivations and two hashes for each input and output note.
-const BLAKE2B_CALLS: usize = 12;
+/// Preserve the domain of the original signed recovery transcript.
+const TRANSCRIPT_DOMAIN: &[u8] = b"zcash/ironwood-bitz-signed-recovery/native-pallas/v1";
+/// The net value leaving the pool uses the complete signed i64 range.
+const BALANCE_BITS: u8 = i64::BITS as u8;
 
 /// BEEP parameters shared by the pinned proof and benchmark.
 pub(super) const PROFILE: OpeningProfile<'static> = OpeningProfile {
@@ -30,104 +30,221 @@ pub(super) const PROFILE: OpeningProfile<'static> = OpeningProfile {
     final_log: 0,
 };
 
-/// Compile the circuit with its captured membership and hash boundaries.
-pub(super) fn key_from_fixture<const BINARY_BLAKE2B: bool>(fixture: &MockProver<Fp>) -> Key {
-    let fixture = fixture.plonk_fixture();
-    let leaves = leaf_cells(&fixture);
-    let hashes = if BINARY_BLAKE2B {
-        captured_blake2b(&fixture)
-    } else {
-        Vec::new()
-    };
-    Key::for_signed_recovery_with_blake2b(&fixture, leaves, &hashes, PROFILE)
-        .expect("compile recovery for Hinoki")
+/// The compiled Orchard recovery relation, including every delegated hash.
+#[derive(Debug)]
+pub(super) struct RecoveryKey {
+    key: Key,
+    recipe: binary::Recipe,
 }
 
-fn leaf_cells(fixture: &PlonkFixture<'_, Fp>) -> [[CellAddress; LEAF_FIELDS]; NOTES] {
-    let mut regions = BTreeMap::<_, Vec<CellAddress>>::new();
-    for (region, name, column, row) in fixture.assigned_advice_by_region() {
-        if name == LEAF_REGION {
-            regions.entry(region).or_default().push((column, row));
-        }
-    }
-    regions
-        .into_values()
-        .map(|mut cells| {
-            cells.sort_unstable_by_key(|&(_, row)| row);
-            cells.try_into().expect("cmx, rho, and value in each leaf")
-        })
-        .collect::<Vec<_>>()
-        .try_into()
-        .expect("one leaf region per input")
-}
-
-fn captured_blake2b(fixture: &PlonkFixture<'_, Fp>) -> Vec<Blake2bCall> {
-    let config = Config::configure::<true>(&mut ConstraintSystem::default());
-    let [input, output] = config.input_hashes[0]
-        .binary_capture()
-        .expect("binary capture lanes")
-        .map(advice_column_index);
-    let mut regions = BTreeMap::<_, (Vec<_>, Vec<_>)>::new();
-    for (region, _, column, row) in fixture.assigned_advice_by_region() {
-        if column == input {
-            regions.entry(region).or_default().0.push(row);
-        } else if column == output {
-            regions.entry(region).or_default().1.push(row);
-        }
+impl RecoveryKey {
+    /// Discover the statically synthesized boundaries and compile the complete relation.
+    pub(super) fn from_circuit<const BINARY_BLAKE2B: bool>(
+        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+    ) -> Result<Self, String> {
+        let layout = layout::Layout::from_circuit(circuit)?;
+        let (binary, recipe) = binary::compile(layout.leaves, layout.roots, &layout.hashes)?;
+        let key = Key::from_circuit_with_binary(
+            ROW_LOG,
+            circuit,
+            TRANSCRIPT_DOMAIN,
+            Some(instance_shape()),
+            binary,
+            PROFILE,
+        )?;
+        Ok(Self { key, recipe })
     }
 
-    let mut calls = Vec::with_capacity(BLAKE2B_CALLS);
-    for (mut preimages, mut digests) in regions.into_values() {
-        preimages.sort_unstable();
-        digests.sort_unstable();
-        let mut digests = digests.into_iter();
-        for rows in preimages.chunk_by(|a, b| *a + 1 == *b) {
-            let digest: [CellAddress; DIGEST_WORDS] = core::array::from_fn(|word| {
-                let row = rows[0] + word;
-                assert_eq!(digests.next(), Some(row), "capture each complete digest");
-                (output, row)
-            });
-            calls.push(Blake2bCall {
-                preimage: rows.iter().map(|&row| (input, row)).collect(),
-                digest,
-                personalization: *PRF_EXPAND_PERSONALIZATION,
-            });
-        }
-        assert!(digests.next().is_none(), "every digest has a preimage");
+    /// Prove with the protocol-derived hash preimages and membership witnesses.
+    pub(super) fn prove<const BINARY_BLAKE2B: bool>(
+        &self,
+        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+        instance: &Instance,
+    ) -> Result<Proof, String> {
+        let instances = instance.to_halo2_instance();
+        let paths = paths(circuit)?;
+        self.prove_with_paths(circuit, &instance_refs(&instances), &paths)
     }
-    assert_eq!(calls.len(), BLAKE2B_CALLS, "check every delegated hash");
-    calls
+
+    /// Prove with prepared public columns and paths, expanding binary witnesses here.
+    pub(super) fn prove_with_paths<const BINARY_BLAKE2B: bool>(
+        &self,
+        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+        instances: &[&[Fp]],
+        paths: &[RecoveryPath; NOTES],
+    ) -> Result<Proof, String> {
+        let preimages = if BINARY_BLAKE2B {
+            preimages::capture(circuit)?
+        } else {
+            Vec::new()
+        };
+        let inputs = self.recipe.witness_inputs(paths, &preimages)?;
+        self.key
+            .prove_circuit_with_binary(circuit, instances, &inputs)
+    }
+
+    /// Verify all public inputs, including the anchor encoded in the primary column.
+    pub(super) fn verify(&self, instance: &Instance, proof: &Proof) -> bool {
+        self.verify_instances(&instance.to_halo2_instance(), proof)
+    }
+
+    /// Check a wire statement as well, including malformed-column rejection tests.
+    pub(super) fn verify_instances(&self, instances: &[Vec<Fp>], proof: &Proof) -> bool {
+        self.key.verify(&instance_refs(instances), proof)
+    }
+
+    /// Check exact public-column lengths and protocol integer bounds before decoding.
+    pub(super) fn accepts_instance(&self, instances: &[Vec<Fp>]) -> bool {
+        self.key.accepts_instance(&instance_refs(instances))
+    }
+
+    /// Return the compiled relation digest used by the pinned circuit description.
+    pub(super) fn circuit_digest(&self) -> [u8; 32] {
+        self.key.circuit_digest()
+    }
+
+    /// The proof codec needs the same key that will verify the decoded proof.
+    pub(super) fn key(&self) -> &Key {
+        &self.key
+    }
 }
 
 pub(super) fn paths<const BINARY_BLAKE2B: bool>(
     circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
-) -> [RecoveryPath; NOTES] {
+) -> Result<[RecoveryPath; NOTES], String> {
     circuit
         .inputs
-        .each_ref()
-        .map(|input| input.path.clone().expect("membership witness"))
+        .iter()
+        .map(|input| {
+            input
+                .path
+                .clone()
+                .ok_or_else(|| "missing recovery path witness".into())
+        })
+        .collect::<Result<Vec<_>, String>>()?
+        .try_into()
+        .map_err(|_| "expected one recovery path per input".into())
+}
+
+fn instance_refs(instances: &[Vec<Fp>]) -> Vec<&[Fp]> {
+    instances.iter().map(Vec::as_slice).collect()
+}
+
+/// Pin the signed statement shape independently of any particular witness.
+fn instance_shape() -> InstanceShape {
+    let mut columns = vec![Vec::new(); INSTANCE_COLUMNS];
+    columns[PRIMARY_COLUMN] = vec![InstanceValue::Field; PRIMARY_LEN];
+    for row in ROOT_ROW..ROOT_ROW + ROOT_LIMBS {
+        columns[PRIMARY_COLUMN][row] =
+            InstanceValue::Unsigned((ROOT_LIMB_BYTES * u8::BITS as usize) as u8);
+    }
+    debug_assert_eq!(NULLIFIER_ROW, ROOT_ROW + ROOT_LIMBS);
+    debug_assert_eq!(COMMITMENT_ROW, NULLIFIER_ROW + NOTES);
+    columns[SIGHASH_COLUMN] =
+        vec![
+            InstanceValue::Unsigned((SIGHASH_WORD_BYTES * u8::BITS as usize) as u8);
+            SIGHASH_WORDS
+        ];
+    columns[BALANCE_COLUMN] = vec![InstanceValue::Signed(BALANCE_BITS); BALANCE_ROW + 1];
+    InstanceShape::new(columns)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{fixture::join_split_fixture, ROW_LOG};
     use super::*;
+    use crate::circuit::recovery::fixture::join_split_fixture;
+    use ff::Field;
+    use halo2_gadgets::blake2b::NIBBLES_PER_BYTE;
+    use halo2_proofs::plonk::Circuit;
 
     #[test]
     fn rejects_a_misbound_binary_blake2b_digest() {
         let (circuit, instance) = join_split_fixture();
         let circuit = circuit.with_blake2b::<true>();
         let instances = instance.to_halo2_instance();
-        let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
-        let fixture = fixture.plonk_fixture();
-        let mut hashes = captured_blake2b(&fixture);
-        hashes[0].digest.swap(0, 1);
-        let key =
-            Key::for_signed_recovery_with_blake2b(&fixture, leaf_cells(&fixture), &hashes, PROFILE)
-                .unwrap();
-        let anchor = instance.anchor.root;
-        if let Ok(proof) = key.prove(&fixture, &instances, anchor, &paths(&circuit)) {
-            assert!(!key.verify(&instances, anchor, &proof));
+        let instances = instance_refs(&instances);
+        let mut layout = layout::Layout::from_circuit(&circuit).unwrap();
+        layout.hashes[0].digest.swap(0, 1);
+        let (binary, recipe) =
+            binary::compile(layout.leaves, layout.roots, &layout.hashes).unwrap();
+        let key = Key::from_circuit_with_binary(
+            ROW_LOG,
+            &circuit,
+            TRANSCRIPT_DOMAIN,
+            Some(instance_shape()),
+            binary,
+            PROFILE,
+        )
+        .unwrap();
+        let inputs = recipe
+            .witness_inputs(
+                &paths(&circuit).unwrap(),
+                &preimages::capture(&circuit).unwrap(),
+            )
+            .unwrap();
+        if let Ok(proof) = key.prove_circuit_with_binary(&circuit, &instances, &inputs) {
+            assert!(!key.verify(&instances, &proof));
+        }
+    }
+
+    #[test]
+    fn layout_discovers_every_hash_without_witness_values() {
+        let (circuit, _) = join_split_fixture();
+        let circuit = circuit.with_blake2b::<true>();
+        let known = layout::Layout::from_circuit(&circuit).unwrap();
+        let unknown = layout::Layout::from_circuit(&circuit.without_witnesses()).unwrap();
+        assert_eq!(known.leaves, unknown.leaves);
+        assert_eq!(known.roots, unknown.roots);
+        assert_eq!(known.hashes, unknown.hashes);
+        assert_eq!(known.hashes.len(), preimages::CALLS);
+        for (hash, length) in known.hashes.iter().zip(preimages::lengths()) {
+            assert_eq!(hash.message_bytes, length);
+            assert_eq!(hash.preimage.len(), length * NIBBLES_PER_BYTE);
+            assert_eq!(
+                hash.personalization,
+                *crate::note::PRF_EXPAND_PERSONALIZATION
+            );
+        }
+    }
+
+    #[test]
+    fn signed_statement_has_exact_lengths_and_bounds() {
+        let (_, instance) = join_split_fixture();
+        let canonical = instance.to_halo2_instance();
+        let shape = instance_shape();
+        assert!(shape.accepts(&instance_refs(&canonical)));
+        for balance in [
+            Fp::ZERO,
+            Fp::from(i64::MAX as u64),
+            -Fp::from(i64::MIN.unsigned_abs()),
+        ] {
+            let mut changed = canonical.clone();
+            changed[BALANCE_COLUMN][BALANCE_ROW] = balance;
+            assert!(shape.accepts(&instance_refs(&changed)));
+        }
+        for balance in [
+            Fp::from(i64::MIN.unsigned_abs()),
+            -Fp::from(i64::MIN.unsigned_abs()) - Fp::ONE,
+        ] {
+            let mut changed = canonical.clone();
+            changed[BALANCE_COLUMN][BALANCE_ROW] = balance;
+            assert!(!shape.accepts(&instance_refs(&changed)));
+        }
+        for column in 0..INSTANCE_COLUMNS {
+            let mut missing = canonical.clone();
+            missing[column].pop();
+            assert!(!shape.accepts(&instance_refs(&missing)));
+            let mut extra = canonical.clone();
+            extra[column].push(Fp::ZERO);
+            assert!(!shape.accepts(&instance_refs(&extra)));
+        }
+        for (column, row, bytes) in (ROOT_ROW..NULLIFIER_ROW)
+            .map(|row| (PRIMARY_COLUMN, row, ROOT_LIMB_BYTES))
+            .chain((0..SIGHASH_WORDS).map(|row| (SIGHASH_COLUMN, row, SIGHASH_WORD_BYTES)))
+        {
+            let mut changed = canonical.clone();
+            changed[column][row] = Fp::from(2).pow_vartime([bytes as u64 * u64::from(u8::BITS)]);
+            assert!(!shape.accepts(&instance_refs(&changed)));
         }
     }
 }

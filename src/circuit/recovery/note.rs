@@ -39,7 +39,7 @@ const DOMAIN_OFFSET: usize = FIELD_BYTES;
 const NOTE_OFFSET: usize = DOMAIN_OFFSET + 1;
 const RHO_OFFSET: usize = NOTE_OFFSET + 2 * FIELD_BYTES + VALUE_BYTES;
 const PSI_OFFSET: usize = RHO_OFFSET + FIELD_BYTES;
-const PREIMAGE_BYTES: usize = PSI_OFFSET + FIELD_BYTES;
+pub(super) const PREIMAGE_BYTES: usize = PSI_OFFSET + FIELD_BYTES;
 
 // The circuit packs the encoding of the note into radix-2^64 words.
 pub(super) const RHO_WORD: usize = (RHO_OFFSET - NOTE_OFFSET) / WORD_BYTES;

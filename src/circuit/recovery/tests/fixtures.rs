@@ -5,26 +5,22 @@ use std::{fs, println, time::Instant};
 
 use crate::constants::L_VALUE;
 use ff::{Field, PrimeField};
-use halo2_proofs::{
-    dev::MockProver,
-    plonk::bitz::{Key, Proof},
-};
+use halo2_proofs::{dev::MockProver, plonk::bitz::Proof};
 
 use super::super::{
-    proof::{key_from_fixture, paths},
-    Fp, BALANCE_COLUMN, BALANCE_ROW, COMMITMENT_ROW, FIELD_BYTES, NULLIFIER_ROW, PRIMARY_COLUMN,
-    ROOT_ROW, ROW_LOG, SIGHASH_COLUMN,
+    proof::RecoveryKey, Fp, BALANCE_COLUMN, BALANCE_ROW, COMMITMENT_ROW, FIELD_BYTES,
+    NULLIFIER_ROW, PRIMARY_COLUMN, ROOT_ROW, ROW_LOG, SIGHASH_COLUMN,
 };
 use super::join_split_fixture;
 
 const DESCRIPTION_PATH: &str = "src/circuit_data/circuit_description_ironwood_recovery";
 const PROOF_PATH: &str = "src/circuit_data/circuit_proof_test_case_ironwood_recovery.bin";
 
-fn read_proof(key: &Key, instances: &[Vec<Fp>], bytes: &[u8]) -> Option<Proof> {
+fn read_proof(key: &RecoveryKey, instances: &[Vec<Fp>], bytes: &[u8]) -> Option<Proof> {
     if !key.accepts_instance(instances) {
         return None;
     }
-    Proof::from_bytes(key, bytes)
+    Proof::from_bytes(key.key(), bytes)
 }
 
 #[test]
@@ -34,22 +30,15 @@ fn stored_join_split_proof_verifies() {
     let instances = instance.to_halo2_instance();
     let anchor = instance.anchor.root;
     let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
-    let key = key_from_fixture::<true>(&fixture);
+    let key = RecoveryKey::from_circuit(&circuit).unwrap();
     if std::env::var_os("ORCHARD_CIRCUIT_TEST_GENERATE_NEW_PROOF").is_some() {
         fixture.assert_satisfied();
         let start = Instant::now();
-        let proof = key
-            .prove(
-                &fixture.plonk_fixture(),
-                &instances,
-                anchor,
-                &paths(&circuit),
-            )
-            .unwrap();
+        let proof = key.prove(&circuit, &instance).unwrap();
         println!("join_split proving_ms={}", start.elapsed().as_millis());
         drop(fixture);
         let start = Instant::now();
-        assert!(key.verify(&instances, anchor, &proof));
+        assert!(key.verify_instances(&instances, &proof));
         println!("join_split verification_ms={}", start.elapsed().as_millis());
 
         fs::write(DESCRIPTION_PATH, key.circuit_digest()).expect("write the circuit digest");
@@ -86,10 +75,10 @@ fn stored_join_split_proof_verifies() {
     assert_eq!(canonical, instances, "pinned public inputs changed");
     let proof = read_proof(&key, &canonical, encoded_proof).unwrap();
     assert_eq!(proof.to_bytes(), encoded_proof);
-    assert!(key.verify(&canonical, anchor, &proof));
-    let mut wrong_anchor = anchor;
-    wrong_anchor[0] ^= 1;
-    assert!(!key.verify(&canonical, wrong_anchor, &proof));
+    assert!(key.verify_instances(&canonical, &proof));
+    let mut wrong_anchor = instance;
+    wrong_anchor.anchor.root[0] ^= 1;
+    assert!(!key.verify(&wrong_anchor, &proof));
     assert!(read_proof(&key, &canonical, &encoded_proof[..encoded_proof.len() - 1]).is_none());
     let mut padded = encoded_proof.to_vec();
     padded.push(0);
@@ -97,6 +86,7 @@ fn stored_join_split_proof_verifies() {
 
     for (column, row) in [
         (PRIMARY_COLUMN, ROOT_ROW),
+        (PRIMARY_COLUMN, ROOT_ROW + 1),
         (PRIMARY_COLUMN, NULLIFIER_ROW),
         (PRIMARY_COLUMN, NULLIFIER_ROW + 1),
         (PRIMARY_COLUMN, COMMITMENT_ROW),
@@ -107,7 +97,7 @@ fn stored_join_split_proof_verifies() {
         let mut changed = canonical.clone();
         changed[column][row] += Fp::ONE;
         assert!(
-            !key.verify(&changed, anchor, &proof),
+            !key.verify_instances(&changed, &proof),
             "column {column}, row {row}"
         );
     }
@@ -127,7 +117,7 @@ fn stored_join_split_proof_verifies() {
         oversized_sighash,
     ] {
         assert!(read_proof(&key, &malformed, encoded_proof).is_none());
-        assert!(!key.verify(&malformed, anchor, &proof));
+        assert!(!key.verify_instances(&malformed, &proof));
     }
 
     for balance in [
@@ -151,6 +141,6 @@ fn stored_join_split_proof_verifies() {
         malformed[BALANCE_COLUMN][BALANCE_ROW] = balance;
         assert!(!key.accepts_instance(&malformed));
         assert!(read_proof(&key, &malformed, encoded_proof).is_none());
-        assert!(!key.verify(&malformed, anchor, &proof));
+        assert!(!key.verify_instances(&malformed, &proof));
     }
 }

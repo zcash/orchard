@@ -90,7 +90,10 @@ use halo2_gadgets::{
 };
 use halo2_proofs::{
     circuit::{AssignedCell, Layouter, SimpleFloorPlanner, Value},
-    plonk::{Advice, Circuit, Column, ConstraintSystem, Error, Instance as InstanceColumn},
+    plonk::{
+        Advice, Circuit, Column, ConstraintSystem, Error, Instance as InstanceColumn, Selector,
+    },
+    poly::Rotation,
 };
 use pasta_curves::pallas::{self, Base as Fp, Scalar};
 
@@ -101,7 +104,7 @@ use self::{
         qr_preimage_from_parts, POINT_BITS, PSI_WORD, RHO_WORD, VALUE_WORD,
     },
     payment::Config as PaymentConfig,
-    tree::{RecoveryAnchor, RecoveryPath},
+    tree::{RecoveryAnchor, RecoveryPath, ROOT_LIMBS},
 };
 use super::gadget::{
     add_chip::{AddChip, AddConfig},
@@ -119,6 +122,8 @@ mod tree;
 
 pub use benchmark::RecoveryBenchmarkFixture;
 
+#[cfg(test)]
+mod root_tests;
 #[cfg(test)]
 mod tests;
 
@@ -143,9 +148,9 @@ const INSTANCE_COLUMNS: usize = 3;
 
 /// The column of the anchor, the nullifiers and the output commitments.
 const PRIMARY_COLUMN: usize = 0;
-// Hinoki takes the BLAKE3 root separately and reserves this row.
+/// The low and high little-endian 128-bit anchor limbs start at this row.
 const ROOT_ROW: usize = 0;
-const NULLIFIER_ROW: usize = ROOT_ROW + 1;
+const NULLIFIER_ROW: usize = ROOT_ROW + ROOT_LIMBS;
 const COMMITMENT_ROW: usize = NULLIFIER_ROW + NOTES;
 const PRIMARY_LEN: usize = COMMITMENT_ROW + NOTES;
 
@@ -165,6 +170,10 @@ fn commit_bases(domain: OrchardCommitDomains) -> (pallas::Affine, pallas::Affine
     (domain.hash_domain().Q(), domain.r().generator())
 }
 
+/// Region containing exactly the computed root's low and high 128-bit limbs.
+/// The binary membership circuit binds these advice cells to its hash output.
+const ROOT_REGION: &str = "BLAKE3 recovery root";
+
 /// Configuration of the IronwoodJoinSplit circuit.
 #[derive(Clone)]
 struct Config {
@@ -176,6 +185,7 @@ struct Config {
     curve: CompleteCurveConfig,
     add_config: AddConfig,
     payment: PaymentConfig,
+    root: RootConfig,
 }
 
 impl Config {
@@ -202,6 +212,8 @@ impl Config {
             meta.enable_equality(advice);
         }
 
+        let root = RootConfig::configure(meta, primary, [advices[0], advices[1], advices[2]]);
+
         let first_hash = Blake2bConfig::configure(meta);
         let first_hash = if BINARY_BLAKE2B {
             first_hash.with_binary_capture(meta)
@@ -221,11 +233,97 @@ impl Config {
             curve: CompleteCurveConfig::configure(meta, advices),
             add_config: AddChip::configure(meta, advices[7], advices[8], advices[6]),
             payment: PaymentConfig::configure(meta, balance),
+            root,
         }
     }
 
     fn add_chip(&self) -> AddChip {
         AddChip::construct(self.add_config.clone())
+    }
+}
+
+/// Conditional equality between a binary path's root and the public anchor.
+#[derive(Clone)]
+struct RootConfig {
+    primary: Column<InstanceColumn>,
+    value: Column<Advice>,
+    root: Column<Advice>,
+    anchor: Column<Advice>,
+    equality: Selector,
+}
+
+impl RootConfig {
+    fn configure(
+        meta: &mut ConstraintSystem<Fp>,
+        primary: Column<InstanceColumn>,
+        [value, root, anchor]: [Column<Advice>; 3],
+    ) -> Self {
+        let equality = meta.selector();
+        meta.create_gate("nonzero input root equals anchor", |meta| {
+            let enabled = meta.query_selector(equality);
+            let value = meta.query_advice(value, Rotation::cur());
+            let root = meta.query_advice(root, Rotation::cur());
+            let anchor = meta.query_advice(anchor, Rotation::cur());
+            [enabled * value * (root - anchor)]
+        });
+        Self {
+            primary,
+            value,
+            root,
+            anchor,
+            equality,
+        }
+    }
+
+    /// Bind both computed root limbs to the public anchor for a nonzero input.
+    /// A zero-value input still computes a root, but need not belong to this tree.
+    fn bind(
+        &self,
+        mut layouter: impl Layouter<Fp>,
+        path: Option<&RecoveryPath>,
+        value: &Cell,
+    ) -> Result<(), Error> {
+        let root = path
+            .map(|path| {
+                Value::known(
+                    RecoveryAnchor {
+                        root: path.native_root(),
+                    }
+                    .limbs(),
+                )
+            })
+            .unwrap_or_else(Value::unknown)
+            .transpose_array();
+        let root: [Cell; ROOT_LIMBS] = layouter.assign_region(
+            || ROOT_REGION,
+            |mut region| {
+                root.iter()
+                    .enumerate()
+                    .map(|(limb, value)| {
+                        region.assign_advice(|| "computed root limb", self.root, limb, || *value)
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(|cells| cells.try_into().expect("both root limbs"))
+            },
+        )?;
+        layouter.assign_region(
+            || "bind nonzero input root to anchor",
+            |mut region| {
+                for (limb, root) in root.iter().enumerate() {
+                    self.equality.enable(&mut region, limb)?;
+                    value.copy_advice(|| "note value", &mut region, self.value, limb)?;
+                    root.copy_advice(|| "computed root limb", &mut region, self.root, limb)?;
+                    region.assign_advice_from_instance(
+                        || "public anchor limb",
+                        self.primary,
+                        ROOT_ROW + limb,
+                        self.anchor,
+                        limb,
+                    )?;
+                }
+                Ok(())
+            },
+        )
     }
 }
 
@@ -434,6 +532,11 @@ impl InputNote {
             &rho,
             &value,
         )?;
+        config.root.bind(
+            layouter.namespace(|| "recovery root"),
+            self.path.as_ref(),
+            &value,
+        )?;
         Ok((nullifier, value))
     }
 }
@@ -588,6 +691,7 @@ struct Instance {
 impl Instance {
     fn to_halo2_instance(&self) -> Vec<Vec<Fp>> {
         let mut primary = vec![Fp::ZERO; PRIMARY_LEN];
+        primary[ROOT_ROW..NULLIFIER_ROW].copy_from_slice(&self.anchor.limbs());
         primary[NULLIFIER_ROW..COMMITMENT_ROW]
             .copy_from_slice(&self.nullifiers.map(|nf| nf.inner()));
         primary[COMMITMENT_ROW..].copy_from_slice(&self.commitments.map(|cmx| cmx.inner()));

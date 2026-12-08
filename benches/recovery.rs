@@ -39,12 +39,9 @@ fn main() {
     let fixture = RecoveryBenchmarkFixture::build();
     for run in 0..=BENCHMARK_SAMPLES {
         let start = Instant::now();
-        let advice = fixture.synthesize().expect("synthesize recovery advice");
-        let synthesis_ms = start.elapsed().as_secs_f64() * 1_000.0;
-
-        let start = Instant::now();
-        let proof = fixture.prove(&advice).expect("prove recovery").to_bytes();
-        let prove_ms = start.elapsed().as_secs_f64() * 1_000.0;
+        let proof = fixture.prove().expect("synthesize and prove recovery");
+        let proof = proof.to_bytes();
+        let synthesis_prove_ms = start.elapsed().as_secs_f64() * 1_000.0;
 
         let start = Instant::now();
         assert!(
@@ -54,9 +51,8 @@ fn main() {
         let decode_verify_ms = start.elapsed().as_secs_f64() * 1_000.0;
 
         println!(
-            "recovery run={run} bytes={} synthesis_ms={synthesis_ms:.3} prove_ms={prove_ms:.3} synthesis_prove_ms={:.3} decode_verify_ms={decode_verify_ms:.3}",
+            "recovery run={run} bytes={} synthesis_prove_ms={synthesis_prove_ms:.3} decode_verify_ms={decode_verify_ms:.3}",
             proof.len(),
-            synthesis_ms + prove_ms,
         );
     }
 
