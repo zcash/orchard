@@ -133,7 +133,7 @@ mod tests {
         Note, NoteVersion,
     };
 
-    use super::super::super::{fixture::join_split_fixture, InputNote, OutputNote};
+    use super::super::super::{testing::join_split_fixture, InputNote, OutputNote};
     use super::*;
 
     /// Native-only encoding checks are cheap enough to exercise several witnesses.

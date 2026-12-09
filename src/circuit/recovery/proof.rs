@@ -152,7 +152,7 @@ fn instance_shape() -> InstanceShape {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::circuit::recovery::fixture::join_split_fixture;
+    use crate::circuit::recovery::testing::join_split_fixture;
     use ff::Field;
     use halo2_gadgets::blake2b::NIBBLES_PER_BYTE;
     use halo2_proofs::plonk::Circuit;

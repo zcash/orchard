@@ -3,13 +3,14 @@
 //! Construction depends only on captured cell addresses and hash lengths. Witness
 //! values are supplied separately, in input-allocation order, through `Recipe`.
 
-mod blake2b;
-
 use alloc::vec::Vec;
 use core::array;
 
 use ff::PrimeField;
-use halo2_gadgets::blake2b::NIBBLES_PER_BYTE;
+use halo2_gadgets::{
+    blake2b::{binary::hash as blake2b_hash, NIBBLES_PER_BYTE},
+    utilities::blake3::binary::derive_key_block,
+};
 use halo2_proofs::plonk::bitz::{BinaryCircuit, BinaryCircuitBuilder, BinaryWire, CellAddress};
 
 use super::super::{
@@ -17,6 +18,7 @@ use super::super::{
     Fp, FIELD_BYTES, NOTES,
 };
 use super::{layout::LEAF_FIELDS, Blake2bCall};
+
 /// The leaf hashes the commitment and rho; its final field is only the note value.
 const LEAF_COORDINATES: usize = LEAF_FIELDS - 1;
 /// Bit width of a serialized Pasta field element, including its unused high bit.
@@ -27,43 +29,10 @@ const CANONICAL_BITS: usize = Fp::NUM_BITS as usize;
 const WORD_BITS: usize = u32::BITS as usize;
 /// A BLAKE3 chaining value consists of eight 32-bit words.
 const CV_WORDS: usize = blake3::OUT_LEN / core::mem::size_of::<u32>();
-/// A BLAKE3 compression block consists of sixteen 32-bit words.
-const BLOCK_WORDS: usize = 2 * CV_WORDS;
-/// Both field encodings together fill one BLAKE3 block.
-const BLOCK_BYTES: usize = BLOCK_WORDS * core::mem::size_of::<u32>();
 /// Each root limb contains half of the BLAKE3 digest.
 const ROOT_LIMB_BITS: usize = ROOT_LIMB_BYTES * u8::BITS as usize;
 /// Width of each captured nibble, derived from the gadget's public byte layout.
 const NIBBLE_BITS: usize = u8::BITS as usize / NIBBLES_PER_BYTE;
-/// BLAKE3 applies seven rounds of its mixing function.
-const ROUNDS: usize = 7;
-/// BLAKE3 initializes the four fixed state lanes from the SHA-256 IV.
-const IV: [u32; 4] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a];
-/// BLAKE3 permutes the message schedule after every round.
-const PERMUTE: [usize; BLOCK_WORDS] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
-/// Column and diagonal lane indices, shared by BLAKE3 and BLAKE2b.
-const MIX: [[usize; 4]; 8] = [
-    [0, 4, 8, 12],
-    [1, 5, 9, 13],
-    [2, 6, 10, 14],
-    [3, 7, 11, 15],
-    [0, 5, 10, 15],
-    [1, 6, 11, 12],
-    [2, 7, 8, 13],
-    [3, 4, 9, 14],
-];
-/// Right rotations used by BLAKE3's G function, in execution order.
-const ROTATIONS: [usize; 4] = [16, 12, 8, 7];
-/// BLAKE3's first-block flag.
-const CHUNK_START: u32 = 1;
-/// BLAKE3's last-block flag.
-const CHUNK_END: u32 = 1 << 1;
-/// BLAKE3's root-output flag.
-const ROOT: u32 = 1 << 3;
-/// BLAKE3's derive-key material flag, after hashing the context string.
-const DERIVE_KEY_MATERIAL: u32 = 1 << 6;
-/// State lanes after the chaining value and fixed IV: counter, length, flags.
-const COUNTER_LANES: usize = 2;
 
 /// The input count and hash lengths needed to encode binary witnesses.
 #[derive(Debug)]
@@ -98,9 +67,8 @@ pub(super) fn compile(
     }
     let mut hash_bytes = Vec::with_capacity(hashes.len());
     for hash in hashes {
-        let bytes = hash.preimage.len() / NIBBLES_PER_BYTE;
         builder.blake2b(hash)?;
-        hash_bytes.push(bytes);
+        hash_bytes.push(hash.message_bytes);
     }
     let circuit = builder.circuit.build();
     let recipe = Recipe {
@@ -154,7 +122,7 @@ impl Recipe {
     }
 }
 
-type Word<const N: usize = WORD_BITS> = [BinaryWire; N];
+type Word = [BinaryWire; WORD_BITS];
 
 #[derive(Default)]
 struct Builder {
@@ -177,103 +145,25 @@ impl Builder {
         array::from_fn(|_| self.input())
     }
 
-    fn constant_word<const N: usize>(value: u64) -> Word<N> {
-        array::from_fn(|i| BinaryWire::constant(value >> i & 1 != 0))
-    }
-
     fn assign(&mut self, linear: BinaryWire, product: Option<[BinaryWire; 2]>) -> BinaryWire {
         self.circuit
             .assign(linear, product)
             .expect("hash wires and slot count are valid")
     }
 
-    fn xor_rotate<const N: usize>(a: &Word<N>, b: &Word<N>, amount: usize) -> Word<N> {
-        array::from_fn(|i| {
-            let source = (i + amount) % N;
-            xor(a[source].clone(), &b[source])
-        })
-    }
-
-    fn carry(&mut self, a: &BinaryWire, b: &BinaryWire, c: &BinaryWire) -> BinaryWire {
-        // In characteristic two, (a+b)(a+c)+a is the majority bit ab+ac+bc.
-        self.assign(a.clone(), Some([xor(a.clone(), b), xor(a.clone(), c)]))
-    }
-
-    fn add<const N: usize>(&mut self, a: Word<N>, b: Word<N>) -> Word<N> {
-        let mut carry = BinaryWire::default();
-        array::from_fn(|i| {
-            let sum = xor(xor(a[i].clone(), &b[i]), &carry);
-            if i + 1 < N {
-                carry = self.carry(&carry, &a[i], &b[i]);
-            }
-            self.circuit
-                .derive(sum)
-                .expect("addition wires belong to one builder")
-        })
-    }
-
-    fn add_three<const N: usize>(&mut self, a: Word<N>, b: Word<N>, c: &Word<N>) -> Word<N> {
-        // Carry-save addition writes a+b+c as parity + 2*majority. The final
-        // addition discards the carry above the word width, as required by ARX.
-        let parity = array::from_fn(|i| xor(xor(a[i].clone(), &b[i]), &c[i]));
-        let shifted = array::from_fn(|i| {
-            if i == 0 {
-                BinaryWire::default()
-            } else {
-                self.carry(&a[i - 1], &b[i - 1], &c[i - 1])
-            }
-        });
-        self.add(parity, shifted)
-    }
-
-    fn mix(&mut self, [mut a, mut b, mut c, mut d]: [Word; 4], mx: &Word, my: &Word) -> [Word; 4] {
-        a = self.add_three(a, b.clone(), mx);
-        d = Self::xor_rotate(&d, &a, ROTATIONS[0]);
-        c = self.add(c, d.clone());
-        b = Self::xor_rotate(&b, &c, ROTATIONS[1]);
-        a = self.add_three(a, b.clone(), my);
-        d = Self::xor_rotate(&d, &a, ROTATIONS[2]);
-        c = self.add(c, d.clone());
-        b = Self::xor_rotate(&b, &c, ROTATIONS[3]);
-        [a, b, c, d]
-    }
-
-    /// Recovery leaves and pairs of child digests each fill exactly one block.
-    fn compress(&mut self, context: &str, block: [Word; BLOCK_WORDS]) -> [Word; CV_WORDS] {
-        let key = blake3::hazmat::hash_derive_key_context(context);
-        let key_words = key.as_chunks::<{ core::mem::size_of::<u32>() }>().0;
-        let fixed_lanes = CV_WORDS + IV.len();
-        let mut state: [Word; BLOCK_WORDS] = array::from_fn(|i| {
-            let word = if i < CV_WORDS {
-                u32::from_le_bytes(key_words[i])
-            } else if i < fixed_lanes {
-                IV[i - CV_WORDS]
-            } else if i < fixed_lanes + COUNTER_LANES {
-                0
-            } else if i == fixed_lanes + COUNTER_LANES {
-                BLOCK_BYTES as u32
-            } else {
-                CHUNK_START | CHUNK_END | ROOT | DERIVE_KEY_MATERIAL
-            };
-            Self::constant_word(u64::from(word))
-        });
-        let mut schedule: [usize; BLOCK_WORDS] = array::from_fn(|i| i);
-        for _ in 0..ROUNDS {
-            for (indices, words) in MIX.into_iter().zip(schedule.chunks_exact(2)) {
-                let result = self.mix(
-                    indices.map(|i| state[i].clone()),
-                    &block[words[0]],
-                    &block[words[1]],
-                );
-                for (i, word) in indices.into_iter().zip(result) {
-                    state[i] = word;
-                }
-            }
-            schedule = PERMUTE.map(|i| schedule[i]);
+    /// Bind the binary hash's input nibbles and digest words to the field circuit.
+    fn blake2b(&mut self, call: &Blake2bCall) -> Result<(), &'static str> {
+        let message: Vec<_> = (0..call.preimage.len() * NIBBLE_BITS)
+            .map(|_| self.input())
+            .collect();
+        for (&cell, bits) in call.preimage.iter().zip(message.chunks_exact(NIBBLE_BITS)) {
+            self.circuit.bind(cell, bits)?;
         }
-        array::from_fn(|i| {
-            Self::xor_rotate(&state[i], &state[i + CV_WORDS], 0).map(|bit| self.assign(bit, None))
-        })
+        let digest = blake2b_hash(&mut self.circuit, &call.personalization, &message)?;
+        for (cell, word) in call.digest.into_iter().zip(digest) {
+            self.circuit.bind(cell, &word)?;
+        }
+        Ok(())
     }
 
     fn children(&mut self, direction: &BinaryWire, digest: &Word, sibling: &Word) -> (Word, Word) {
@@ -292,7 +182,7 @@ impl Builder {
         leaf_cells: [CellAddress; LEAF_COORDINATES],
     ) -> Result<[Word; CV_WORDS], &'static str> {
         assert_eq!(FIELD_BITS, CANONICAL_BITS + 1);
-        let mut leaf = Vec::with_capacity(BLOCK_BYTES * u8::BITS as usize);
+        let mut leaf = Vec::with_capacity(blake3::BLOCK_LEN * u8::BITS as usize);
         for cell in leaf_cells {
             let coordinate: Vec<_> = (0..CANONICAL_BITS).map(|_| self.input()).collect();
             self.circuit.bind(cell, &coordinate)?;
@@ -302,7 +192,7 @@ impl Builder {
         }
         let leaf =
             array::from_fn(|word| array::from_fn(|bit| leaf[word * WORD_BITS + bit].clone()));
-        let mut digest = self.compress(LEAF_CONTEXT, leaf);
+        let mut digest = derive_key_block(&mut self.circuit, LEAF_CONTEXT, &leaf)?;
         for level in 0..DEPTH {
             let direction = self.input();
             let sibling: [Word; CV_WORDS] = array::from_fn(|_| self.input_word());
@@ -313,7 +203,7 @@ impl Builder {
                 block[i] = left;
                 block[i + CV_WORDS] = right;
             }
-            digest = self.compress(&node_context(level), block);
+            digest = derive_key_block(&mut self.circuit, &node_context(level), &block)?;
         }
         Ok(digest)
     }
@@ -328,6 +218,8 @@ mod tests {
     use alloc::vec;
     use ff::FromUniformBytes;
     use proptest::prelude::*;
+
+    use crate::note::PRF_EXPAND_PERSONALIZATION;
 
     use super::*;
 
@@ -351,7 +243,7 @@ mod tests {
         ) {
             let paths = array::from_fn(|note| RecoveryPath {
                 leaf: {
-                    let mut encoded = [0; BLOCK_BYTES];
+                    let mut encoded = [0; blake3::BLOCK_LEN];
                     for (output, random) in encoded.chunks_exact_mut(FIELD_BYTES).zip(&fields[note]) {
                         output.copy_from_slice(&Fp::from_uniform_bytes(random).to_repr());
                     }
@@ -404,14 +296,22 @@ mod tests {
         }
 
         #[test]
-        fn rejects_inconsistent_hash_boundaries(message_bytes in 0usize..blake2b::testing::MAX_MESSAGE_BYTES) {
+        fn rejects_inconsistent_hash_boundaries(message_bytes in 0usize..=usize::from(u8::MAX)) {
             let leaves = [[(LEAF_COLUMN, 0); LEAF_FIELDS]; NOTES];
             let roots = [[(ROOT_COLUMN, 0); ROOT_LIMBS]; NOTES];
-            let mut call = blake2b::testing::call(message_bytes);
-            call.message_bytes += 1;
-            prop_assert!(compile(leaves, roots, &[call]).is_err());
+            let mut call = Blake2bCall {
+                preimage: (0..message_bytes * NIBBLES_PER_BYTE)
+                    .map(|row| (LEAF_COLUMN, row))
+                    .collect(),
+                digest: array::from_fn(|word| (ROOT_COLUMN, word)),
+                personalization: *PRF_EXPAND_PERSONALIZATION,
+                message_bytes,
+            };
 
-            let mut call = blake2b::testing::call(message_bytes);
+            let mut wrong_length = call.clone();
+            wrong_length.message_bytes += 1;
+            prop_assert!(compile(leaves, roots, &[wrong_length]).is_err());
+
             call.preimage.push((LEAF_COLUMN, 0));
             prop_assert!(compile(leaves, roots, &[call]).is_err());
         }

@@ -111,19 +111,15 @@ use super::gadget::{
     assign_free_advice, AddInstruction,
 };
 
-mod benchmark;
-mod fixture;
 mod keys;
 mod note;
 mod payment;
 mod prf_expand;
 mod proof;
+mod testing;
 mod tree;
 
-pub use benchmark::RecoveryBenchmarkFixture;
-
-#[cfg(test)]
-mod root_tests;
+pub use testing::RecoveryBenchmarkFixture;
 #[cfg(test)]
 mod tests;
 

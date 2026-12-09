@@ -10,7 +10,7 @@ use halo2_proofs::{
 };
 use proptest::prelude::*;
 
-use super::{
+use super::super::{
     assign_free_advice,
     tree::{Digest, RecoveryAnchor, RecoveryPath, DEPTH, ROOT_LIMBS, ROOT_LIMB_BYTES},
     Fp, RootConfig, FIELD_BYTES,

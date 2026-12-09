@@ -1,4 +1,4 @@
-//! Witness construction and circuit checks for IronwoodJoinSplit.
+//! Circuit checks for IronwoodJoinSplit.
 
 use crate::{
     keys::{FullViewingKey, Scope, SpendingKey},
@@ -14,16 +14,17 @@ use halo2_proofs::{
 };
 
 use super::{
-    fixture::{
+    proof::RecoveryKey,
+    testing::{
         fixture_with_output_rho, fixture_with_values, join_split_fixture, FIXTURE_BALANCE,
         FIXTURE_INPUTS, FIXTURE_OUTPUTS,
     },
-    proof::RecoveryKey,
     Fp, KEY_BYTES, NOTES, NULLIFIER_ROW, PRIMARY_COLUMN, PRIMARY_LEN, ROW_LOG,
 };
 
 mod fixtures;
 mod rigidity;
+mod roots;
 
 #[test]
 fn joinsplits_inputs_from_both_address_scopes() {

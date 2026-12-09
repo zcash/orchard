@@ -1,4 +1,7 @@
-//! Static advice addresses of the hashes delegated to the binary circuit.
+//! Orchard's leaf, root, and hash bindings for the binary circuit.
+//!
+//! Halo 2 supplies the synthesis traversal. This module interprets the captured
+//! regions and advice columns according to the recovery statement.
 
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
