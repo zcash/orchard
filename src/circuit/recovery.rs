@@ -478,20 +478,18 @@ impl InputNote {
             external,
             internal,
         )?;
-        let ivk_bits = base_bits(reduction, layouter.namespace(|| "ivk bits"), &ivk)?;
-        let g_d = curve.point(
+        let g_d = curve.nonidentity_point(
             layouter.namespace(|| "diversified base"),
             rigidity::point("diversified base", self.g_d),
         )?;
-        // On Pallas only the gadget's encoding of the identity has y = 0.
-        reduction.require_nonzero(layouter.namespace(|| "nonidentity gd"), &g_d.y())?;
         bind_point_encoding(
             reduction,
             layouter.namespace(|| "bind gd"),
-            &g_d,
+            &g_d.clone().into(),
             &bits[..POINT_BITS],
         )?;
-        let pk_d = curve.multiply_variable(layouter.namespace(|| "[ivk] gd"), &g_d, &ivk_bits)?;
+        let pk_d =
+            curve.multiply_variable_base_field(layouter.namespace(|| "[ivk] gd"), &g_d, &ivk)?;
         bind_point_encoding(
             reduction,
             layouter.namespace(|| "bind pkd"),
