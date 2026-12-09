@@ -2422,8 +2422,11 @@ mod tests {
         let fvk = FullViewingKey::from(sk);
         let recipient = fvk.address_at(0u32, Scope::External);
         builder.add_spend_unwitnessed(fvk.clone(), note).unwrap();
+        let ovk = None;
+        let value = note.value();
+        let memo = [0u8; 512];
         builder
-            .add_change_output(fvk, None, recipient, note.value(), [0u8; 512])
+            .add_change_output(fvk, ovk, recipient, value, memo)
             .unwrap();
         let (bundle, meta) = builder
             .build_for_pczt(StdRng::from_seed(build_seed))
@@ -2447,14 +2450,20 @@ mod tests {
         ) {
             let (bundle, _) = build_deferred(&sk, note, builder, build_seed);
             let flags = bundle.flag_byte();
+            let bundle_version = BundleVersion::orchard_v3();
+            // The change output returns the whole spent value, so the bundle balances to zero.
+            let value_sum = (0, false);
+            let wire_anchor = wire_anchor_present.then(|| anchor.to_bytes());
+            let zkproof = None;
+            let bsk = None;
             let parsed = crate::pczt::Bundle::parse(
                 bundle.actions,
                 flags,
-                BundleVersion::orchard_v3(),
-                (0, false),
-                wire_anchor_present.then(|| anchor.to_bytes()),
-                None,
-                None,
+                bundle_version,
+                value_sum,
+                wire_anchor,
+                zkproof,
+                bsk,
             )
             .unwrap();
 
