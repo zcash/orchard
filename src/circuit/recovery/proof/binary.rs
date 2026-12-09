@@ -206,7 +206,9 @@ impl Builder {
             if i + 1 < N {
                 carry = self.carry(&carry, &a[i], &b[i]);
             }
-            self.assign(sum, None)
+            self.circuit
+                .derive(sum)
+                .expect("addition wires belong to one builder")
         })
     }
 
