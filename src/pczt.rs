@@ -1711,4 +1711,237 @@ mod tests {
         let bundle = pczt_bundle.extract::<i64>().unwrap().unwrap();
         assert!(!bundle.flags().cross_address_enabled());
     }
+
+    /// The deferred-anchor flow (ZIP 374) on a real note commitment tree, with a real
+    /// proof that a batch validator accepts.
+    mod deferred_anchor_real_tree {
+        use incrementalmerkletree::{Marking, Position, Retention};
+        use proptest::prelude::*;
+        use rand::{rngs::StdRng, SeedableRng};
+        use shardtree::{store::memory::MemoryShardStore, ShardTree};
+
+        use crate::{
+            builder::{Builder, BundleType},
+            bundle::{BatchValidator, BundleVersion, TxVersion},
+            circuit::OrchardCircuitVersion,
+            keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
+            note::{ExtractedNoteCommitment, Nullifier, Rho},
+            pczt::ProverError,
+            tree::{MerkleHashOrchard, MerklePath},
+            value::NoteValue,
+            Address, Anchor, Note,
+        };
+
+        /// Notes mined before the spent note, which is therefore at this position.
+        const NOTES_BEFORE: u64 = 5;
+
+        /// Notes mined after the spent note and before proving, which move the tree's root
+        /// away from the one current when the note was mined.
+        const NOTES_AFTER: u64 = 4;
+
+        /// The value of the spent note, and of every other note in the tree.
+        const VALUE: u64 = 50_000;
+
+        /// The sighash every action and the binding signature sign.
+        const SIGHASH: [u8; 32] = [0x5a; 32];
+
+        /// The checkpoint taken in the block that mined the spent note.
+        const MINED: u32 = 0;
+
+        /// The checkpoint taken in the block whose root is the anchor at proving time.
+        const PROVING: u32 = 1;
+
+        /// The shard height the tree is stored with; any height up to the tree depth works.
+        const SHARD_HEIGHT: u8 = 16;
+
+        /// How many checkpoints the tree keeps; it only needs [`MINED`] and [`PROVING`].
+        const MAX_CHECKPOINTS: usize = 100;
+
+        type Tree = ShardTree<MemoryShardStore<MerkleHashOrchard, u32>, 32, SHARD_HEIGHT>;
+
+        /// A note to `recipient` worth [`VALUE`], with fresh randomness.
+        fn note(recipient: Address, rng: &mut StdRng) -> Note {
+            let rho = Rho::from_nf_old(Nullifier::dummy(&mut *rng));
+            let note_version = BundleVersion::orchard_v3().note_version();
+            Note::new(
+                recipient,
+                NoteValue::from_raw(VALUE),
+                rho,
+                note_version,
+                rng,
+            )
+        }
+
+        fn leaf(note: &Note) -> MerkleHashOrchard {
+            MerkleHashOrchard::from_cmx(&ExtractedNoteCommitment::from(note.commitment()))
+        }
+
+        /// The spent note, mined into a real tree at position [`NOTES_BEFORE`] between
+        /// other notes, as a wallet observes it.
+        struct MinedNote {
+            note: Note,
+            /// The tree's root at the block that mined the note.
+            root_when_mined: Anchor,
+            /// The tree's root at proving time, after [`NOTES_AFTER`] more notes.
+            current_root: Anchor,
+            /// The note's witness to [`Self::current_root`].
+            witness: MerklePath,
+        }
+
+        fn mine_note(recipient: Address, rng: &mut StdRng) -> MinedNote {
+            let mut tree = Tree::new(MemoryShardStore::empty(), MAX_CHECKPOINTS);
+            for _ in 0..NOTES_BEFORE {
+                tree.append(leaf(&note(recipient, rng)), Retention::Ephemeral)
+                    .unwrap();
+            }
+            let spent = note(recipient, rng);
+            tree.append(
+                leaf(&spent),
+                Retention::Checkpoint {
+                    id: MINED,
+                    marking: Marking::Marked,
+                },
+            )
+            .unwrap();
+            for i in 1..=NOTES_AFTER {
+                let retention = if i == NOTES_AFTER {
+                    Retention::Checkpoint {
+                        id: PROVING,
+                        marking: Marking::None,
+                    }
+                } else {
+                    Retention::Ephemeral
+                };
+                tree.append(leaf(&note(recipient, rng)), retention).unwrap();
+            }
+
+            let root = |id| Anchor::from(tree.root_at_checkpoint_id(&id).unwrap().unwrap());
+            let witness = tree
+                .witness_at_checkpoint_id(Position::from(NOTES_BEFORE), &PROVING)
+                .unwrap()
+                .unwrap();
+            MinedNote {
+                note: spent,
+                root_when_mined: root(MINED),
+                current_root: root(PROVING),
+                witness: witness.into(),
+            }
+        }
+
+        /// Builds the deferred bundle spending `spent` back to its owner, then finalizes its
+        /// IO and signs the real spend and the change action before any anchor is known. Returns the bundle and
+        /// the real spend's action index.
+        fn build_and_sign(
+            sk: &SpendingKey,
+            spent: Note,
+            rng: &mut StdRng,
+        ) -> (super::super::Bundle, usize) {
+            let fvk = FullViewingKey::from(sk);
+            let recipient = fvk.address_at(0u32, Scope::External);
+            let bundle_version = BundleVersion::orchard_v3();
+
+            let mut builder = Builder::new_with_anchor_deferred(
+                BundleType::DEFAULT,
+                bundle_version,
+                bundle_version.default_flags(),
+                TxVersion::V6,
+            )
+            .unwrap();
+            builder.add_spend_unwitnessed(fvk.clone(), spent).unwrap();
+            builder
+                .add_change_output(fvk, None, recipient, spent.value(), [0u8; 512])
+                .unwrap();
+            let (mut bundle, meta) = builder.build_for_pczt(&mut *rng).unwrap();
+            let index = meta.spend_action_index(0).unwrap();
+            let change_index = meta.output_action_index(0).unwrap();
+
+            // The change action's fabricated spend belongs to the same wallet, so the same
+            // key signs it.
+            let ask = SpendAuthorizingKey::from(sk);
+            bundle.finalize_io(SIGHASH, &mut *rng).unwrap();
+            for i in [index, change_index] {
+                if bundle.actions()[i].spend().spend_auth_sig().is_none() {
+                    bundle.actions_mut()[i]
+                        .sign(SIGHASH, &ask, &mut *rng)
+                        .unwrap();
+                }
+            }
+            (bundle, index)
+        }
+
+        fn install(
+            bundle: &mut super::super::Bundle,
+            index: usize,
+            anchor: Anchor,
+            witness: MerklePath,
+        ) {
+            bundle
+                .update_with(|mut u| {
+                    u.set_anchor(anchor)?;
+                    u.update_action_with(index, |mut a| {
+                        a.set_spend_witness(witness);
+                        Ok(())
+                    })
+                })
+                .unwrap();
+        }
+
+        proptest! {
+            // Each case creates and batch-verifies a real proof.
+            #![proptest_config(ProptestConfig::with_cases(4))]
+
+            /// A spend signed before its anchor existed is proven against the tree's root
+            /// at proving time, and the extracted bundle passes batch validation: the proof
+            /// verifies against that anchor, and the signatures made before it was known
+            /// verify under the same sighash.
+            #[test]
+            fn a_deferred_spend_proves_and_verifies_at_the_current_anchor(
+                sk in crate::keys::testing::arb_spending_key(),
+                seed in any::<[u8; 32]>(),
+            ) {
+                let keys = crate::cached_test_keys(OrchardCircuitVersion::PostNu6_3);
+                let mut rng = StdRng::from_seed(seed);
+                let recipient = FullViewingKey::from(&sk).address_at(0u32, Scope::External);
+                let mined = mine_note(recipient, &mut rng);
+                prop_assert_ne!(mined.root_when_mined, mined.current_root);
+
+                let (mut bundle, index) = build_and_sign(&sk, mined.note, &mut rng);
+                install(&mut bundle, index, mined.current_root, mined.witness);
+                bundle.create_proof(keys.proving_key(), &mut rng).unwrap();
+
+                let authorized = bundle
+                    .extract::<i64>()
+                    .unwrap()
+                    .unwrap()
+                    .apply_binding_signature(SIGHASH, &mut rng)
+                    .expect("every action was signed under SIGHASH");
+                prop_assert_eq!(authorized.anchor(), &mined.current_root);
+
+                let mut validator = BatchValidator::new(keys.verifying_key());
+                validator.add_bundle(&authorized, SIGHASH).unwrap();
+                prop_assert!(validator.validate(&mut rng));
+            }
+
+            /// The anchor from the block that mined the note does not match a witness taken
+            /// at proving time: the Prover refuses it before creating a proof.
+            #[test]
+            fn a_stale_anchor_is_refused_before_proving(
+                sk in crate::keys::testing::arb_spending_key(),
+                seed in any::<[u8; 32]>(),
+            ) {
+                let keys = crate::cached_test_keys(OrchardCircuitVersion::PostNu6_3);
+                let mut rng = StdRng::from_seed(seed);
+                let recipient = FullViewingKey::from(&sk).address_at(0u32, Scope::External);
+                let mined = mine_note(recipient, &mut rng);
+
+                let (mut bundle, index) = build_and_sign(&sk, mined.note, &mut rng);
+                install(&mut bundle, index, mined.root_when_mined, mined.witness);
+                prop_assert!(matches!(
+                    bundle.create_proof(keys.proving_key(), &mut rng),
+                    Err(ProverError::WitnessAnchorMismatch)
+                ));
+                prop_assert!(bundle.zkproof.is_none());
+            }
+        }
+    }
 }
