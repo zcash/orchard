@@ -22,6 +22,7 @@ use super::{
     Fp, KEY_BYTES, NOTES, NULLIFIER_ROW, PRIMARY_COLUMN, PRIMARY_LEN, ROW_LOG,
 };
 
+mod fixtures;
 mod rigidity;
 mod roots;
 
