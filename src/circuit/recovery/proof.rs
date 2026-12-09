@@ -23,8 +23,8 @@ const BALANCE_BITS: u8 = i64::BITS as u8;
 
 /// BEEP parameters shared by the pinned proof and benchmark.
 pub(super) const PROFILE: OpeningProfile<'static> = OpeningProfile {
-    ladder: "beep:5-8",
-    recursive_k: 4,
+    ladder: "beep:6-7",
+    recursive_k: 3,
     query_grinding: 16,
     row_log: Some(17),
     final_log: 0,
