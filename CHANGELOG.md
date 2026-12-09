@@ -7,6 +7,8 @@ and this project adheres to Rust's notion of
 
 ## [Unreleased]
 
+## [0.17.0-pre.0] - 2026-12-08
+
 ### Added
 - `orchard::Bundle::{map_authorization_with_anchor, try_map_authorization_with_anchor}`
 - `orchard::bundle::CommitmentError::MissingAnchor`
@@ -40,10 +42,14 @@ and this project adheres to Rust's notion of
   feature flag.
 
 ### Changed
+- Migrated to `incrementalmerkletree 0.9.1`, `sinsemilla 0.2.1`.
 - `bundle::Authorization` requires an `Anchor` associated type. Complete states
   use `orchard::Anchor`; `EffectsOnly` uses `Option<orchard::Anchor>`.
   `Bundle::anchor` and the effects-only constructor use that representation.
-- Authorization mappers that preserve anchors require equal anchor types.
+- `orchard::Bundle::{map_authorization, try_map_authorization}` require the
+  target authorization's `Anchor` type to equal the source's. To change the
+  anchor representation, use `map_authorization_with_anchor` or
+  `try_map_authorization_with_anchor`.
 - `Bundle::prepare`, `Bundle::apply_signatures`,
   `Bundle::<Unbound>::apply_binding_signature`, `pczt::Bundle::finalize_io`, and
   `BatchValidator::add_bundle` retain the shared-digest convention and are now thin
@@ -56,7 +62,6 @@ and this project adheres to Rust's notion of
 - `ValueCommitment::derive` reuses the precomputed value-commitment generators
   instead of deriving them with hash-to-curve on each call. Its scalar
   multiplication is unchanged.
-- Migrated to `incrementalmerkletree 0.9.1`, `sinsemilla 0.2.1`.
 - The `multicore` feature flag now enables the `std` feature flag and the
   `rayon` dependency, so it can no longer be enabled in a `no_std` build.
 - `orchard::tree::MerkleHashOrchard::combine_batch` now runs in variable time.
