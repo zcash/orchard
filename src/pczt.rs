@@ -1848,8 +1848,11 @@ mod tests {
             )
             .unwrap();
             builder.add_spend_unwitnessed(fvk.clone(), spent).unwrap();
+            let ovk = None;
+            let value = spent.value();
+            let memo = [0u8; 512];
             builder
-                .add_change_output(fvk, None, recipient, spent.value(), [0u8; 512])
+                .add_change_output(fvk, ovk, recipient, value, memo)
                 .unwrap();
             let (mut bundle, meta) = builder.build_for_pczt(&mut *rng).unwrap();
             let index = meta.spend_action_index(0).unwrap();
