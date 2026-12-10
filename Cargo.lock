@@ -1152,7 +1152,7 @@ dependencies = [
 [[package]]
 name = "halo2_gadgets"
 version = "0.6.0"
-source = "git+https://github.com/zcash/halo2.git?rev=8bb8a181b1e421259fd2b9f72fce74f85de20cc0#8bb8a181b1e421259fd2b9f72fce74f85de20cc0"
+source = "git+https://github.com/zcash/halo2.git?rev=8229e3645f9f1c0ea86408c7826899bd10c9a504#8229e3645f9f1c0ea86408c7826899bd10c9a504"
 dependencies = [
  "arrayvec",
  "bitvec",
@@ -1180,7 +1180,7 @@ checksum = "47716fe1ae67969c5e0b2ef826f32db8c3be72be325e1aa3c1951d06b5575ec5"
 [[package]]
 name = "halo2_poseidon"
 version = "0.2.1"
-source = "git+https://github.com/zcash/halo2.git?rev=8bb8a181b1e421259fd2b9f72fce74f85de20cc0#8bb8a181b1e421259fd2b9f72fce74f85de20cc0"
+source = "git+https://github.com/zcash/halo2.git?rev=8229e3645f9f1c0ea86408c7826899bd10c9a504#8229e3645f9f1c0ea86408c7826899bd10c9a504"
 dependencies = [
  "bitvec",
  "ff",
@@ -1191,7 +1191,7 @@ dependencies = [
 [[package]]
 name = "halo2_proofs"
 version = "0.4.2"
-source = "git+https://github.com/zcash/halo2.git?rev=8bb8a181b1e421259fd2b9f72fce74f85de20cc0#8bb8a181b1e421259fd2b9f72fce74f85de20cc0"
+source = "git+https://github.com/zcash/halo2.git?rev=8229e3645f9f1c0ea86408c7826899bd10c9a504#8229e3645f9f1c0ea86408c7826899bd10c9a504"
 dependencies = [
  "blake2b_simd",
  "blake3",
