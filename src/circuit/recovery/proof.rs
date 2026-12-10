@@ -23,6 +23,11 @@ const TRANSCRIPT_DOMAIN: &[u8] = b"zcash/ironwood-bitz-signed-recovery/native-pa
 /// The net value leaving the pool uses the complete signed i64 range.
 const BALANCE_BITS: u8 = i64::BITS as u8;
 
+/// Budgets for three-operand word additions in BLAKE3 membership and
+/// BLAKE2b PRFexpand. Reserve room for the compact Recovery proof masks
+/// in the 2^22-bit commitment domain.
+const RECOVERY_HASH_WORD_BUDGETS: [usize; 2] = [3_900, 1_400];
+
 /// BEEP parameters for the pinned Recovery proof.
 pub(super) const PROFILE: OpeningProfile<'static> = OpeningProfile {
     ladder: "beep:6-7",
@@ -47,7 +52,7 @@ impl RecoveryKey {
         Self::compile(circuit, PROFILE, false)
     }
 
-    /// Compile the Recovery relation with fewer committed advice and hash bits.
+    /// Compile the reduced Recovery relation with word-level hash additions.
     pub(super) fn from_circuit_with_reduced_witness<const BINARY_BLAKE2B: bool>(
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
         profile: OpeningProfile<'_>,
@@ -62,13 +67,18 @@ impl RecoveryKey {
     ) -> Result<Self, String> {
         let layout = layout::Layout::from_circuit(circuit)?;
         let builder = BinaryCircuitBuilder::new();
-        let builder = if reduce_witness {
-            builder.with_constant_folding()
+        let (builder, hash_word_budgets) = if reduce_witness {
+            (builder.with_constant_folding(), RECOVERY_HASH_WORD_BUDGETS)
         } else {
-            builder
+            (builder, [0; 2])
         };
-        let (binary, recipe) =
-            binary::compile(builder, layout.leaves, layout.roots, &layout.hashes)?;
+        let (binary, recipe) = binary::compile(
+            builder,
+            layout.leaves,
+            layout.roots,
+            &layout.hashes,
+            hash_word_budgets,
+        )?;
         let compile_key = if reduce_witness {
             Key::from_circuit_with_linear_advice_elimination
         } else {
@@ -200,6 +210,7 @@ mod tests {
             layout.leaves,
             layout.roots,
             &layout.hashes,
+            [0; 2],
         )
         .unwrap();
         let key = Key::from_circuit_with_binary(

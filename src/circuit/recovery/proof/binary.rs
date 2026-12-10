@@ -51,6 +51,7 @@ pub(super) fn compile(
     leaves: [[CellAddress; LEAF_FIELDS]; NOTES],
     roots: [[CellAddress; ROOT_LIMBS]; NOTES],
     hashes: &[Blake2bCall],
+    hash_word_budgets: [usize; 2],
 ) -> Result<(BinaryCircuit, Recipe), &'static str> {
     if hashes.iter().any(|hash| {
         hash.preimage.len().checked_div(NIBBLES_PER_BYTE) != Some(hash.message_bytes)
@@ -58,7 +59,10 @@ pub(super) fn compile(
     }) {
         return Err("BLAKE2b preimage must contain the declared number of whole bytes");
     }
-    let mut builder = Builder { circuit };
+    let [membership_budget, prf_budget] = hash_word_budgets;
+    let mut builder = Builder {
+        circuit: circuit.with_word_additions(0, membership_budget),
+    };
     for ([cmx, rho, _], roots) in leaves.into_iter().zip(roots) {
         let digest = builder.path([cmx, rho])?;
         let digest: Vec<_> = digest.into_iter().flatten().collect();
@@ -66,6 +70,7 @@ pub(super) fn compile(
             builder.circuit.bind(cell, bits)?;
         }
     }
+    builder.circuit = builder.circuit.with_word_additions(0, prf_budget);
     let mut hash_bytes = Vec::with_capacity(hashes.len());
     for hash in hashes {
         builder.blake2b(hash)?;
@@ -310,10 +315,10 @@ mod tests {
 
             let mut wrong_length = call.clone();
             wrong_length.message_bytes += 1;
-            prop_assert!(compile(BinaryCircuitBuilder::new(), leaves, roots, &[wrong_length]).is_err());
+            prop_assert!(compile(BinaryCircuitBuilder::new(), leaves, roots, &[wrong_length], [0; 2]).is_err());
 
             call.preimage.push((LEAF_COLUMN, 0));
-            prop_assert!(compile(BinaryCircuitBuilder::new(), leaves, roots, &[call]).is_err());
+            prop_assert!(compile(BinaryCircuitBuilder::new(), leaves, roots, &[call], [0; 2]).is_err());
         }
     }
 }
