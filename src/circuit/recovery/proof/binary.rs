@@ -47,6 +47,7 @@ pub(super) struct Recipe {
 /// whether to compare each computed root with the public anchor. Both limbs of
 /// every computed root are bound even when that membership check is disabled.
 pub(super) fn compile(
+    circuit: BinaryCircuitBuilder,
     leaves: [[CellAddress; LEAF_FIELDS]; NOTES],
     roots: [[CellAddress; ROOT_LIMBS]; NOTES],
     hashes: &[Blake2bCall],
@@ -57,7 +58,7 @@ pub(super) fn compile(
     }) {
         return Err("BLAKE2b preimage must contain the declared number of whole bytes");
     }
-    let mut builder = Builder::default();
+    let mut builder = Builder { circuit };
     for ([cmx, rho, _], roots) in leaves.into_iter().zip(roots) {
         let digest = builder.path([cmx, rho])?;
         let digest: Vec<_> = digest.into_iter().flatten().collect();
@@ -124,7 +125,6 @@ impl Recipe {
 
 type Word = [BinaryWire; WORD_BITS];
 
-#[derive(Default)]
 struct Builder {
     circuit: BinaryCircuitBuilder,
 }
@@ -252,7 +252,7 @@ mod tests {
                 siblings: siblings[note],
                 position: positions[note],
             });
-            let mut builder = Builder::default();
+            let mut builder = Builder { circuit: BinaryCircuitBuilder::new() };
             let mut root_slots = Vec::new();
             for note in 0..NOTES {
                 let cells = array::from_fn(|coordinate| (LEAF_COLUMN, note * LEAF_COORDINATES + coordinate));
@@ -310,10 +310,10 @@ mod tests {
 
             let mut wrong_length = call.clone();
             wrong_length.message_bytes += 1;
-            prop_assert!(compile(leaves, roots, &[wrong_length]).is_err());
+            prop_assert!(compile(BinaryCircuitBuilder::new(), leaves, roots, &[wrong_length]).is_err());
 
             call.preimage.push((LEAF_COLUMN, 0));
-            prop_assert!(compile(leaves, roots, &[call]).is_err());
+            prop_assert!(compile(BinaryCircuitBuilder::new(), leaves, roots, &[call]).is_err());
         }
     }
 }

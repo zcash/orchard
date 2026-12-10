@@ -151,10 +151,10 @@ pub(super) fn fixture_with_output_rho(
 
 /// Compact masking with the published Recovery benchmark geometry.
 const BENCHMARK_PROFILE: OpeningProfile<'static> = OpeningProfile {
-    ladder: "beep-mask-pallas-compact:5-8",
-    recursive_k: 4,
+    ladder: "beep-mask-pallas-compact:6-8",
+    recursive_k: 3,
     query_grinding: 18,
-    row_log: Some(17),
+    row_log: Some(16),
     final_log: 0,
 };
 
@@ -179,7 +179,7 @@ impl RecoveryBenchmarkFixture {
         let (circuit, instance) = join_split_fixture();
         let circuit = circuit.with_blake2b::<true>();
         let instances = instance.to_halo2_instance();
-        let key = RecoveryKey::from_circuit_with_profile(&circuit, BENCHMARK_PROFILE)
+        let key = RecoveryKey::from_circuit_with_reduced_witness(&circuit, BENCHMARK_PROFILE)
             .expect("compile compact Recovery for Hinoki");
         let paths = paths(&circuit).expect("membership witness");
         Self {
@@ -205,4 +205,21 @@ impl RecoveryBenchmarkFixture {
         Proof::from_bytes(key, bytes)
             .is_some_and(|proof| key.verify(&self.instances.each_ref().map(Vec::as_slice), &proof))
     }
+}
+
+#[test]
+fn compact_recovery_with_reduced_witness_binds_public_inputs() {
+    use ff::Field;
+
+    let fixture = RecoveryBenchmarkFixture::build();
+    let bytes = fixture.prove().unwrap().to_bytes();
+    assert!(fixture.decode_and_verify(&bytes));
+    let key = fixture.key.key();
+    let proof = Proof::from_bytes(key, &bytes).unwrap();
+    for column in 0..INSTANCE_COLUMNS {
+        let mut changed = fixture.instances.clone();
+        changed[column][0] += Fp::ONE;
+        assert!(!key.verify(&changed.each_ref().map(Vec::as_slice), &proof));
+    }
+    assert!(!fixture.decode_and_verify(&bytes[..bytes.len() - 1]));
 }

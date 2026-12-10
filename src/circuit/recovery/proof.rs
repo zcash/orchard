@@ -2,7 +2,9 @@
 
 use alloc::{string::String, vec, vec::Vec};
 
-use halo2_proofs::plonk::bitz::{InstanceShape, InstanceValue, Key, OpeningProfile, Proof};
+use halo2_proofs::plonk::bitz::{
+    BinaryCircuitBuilder, InstanceShape, InstanceValue, Key, OpeningProfile, Proof,
+};
 
 use super::{
     tree::{RecoveryPath, ROOT_LIMB_BYTES},
@@ -21,7 +23,7 @@ const TRANSCRIPT_DOMAIN: &[u8] = b"zcash/ironwood-bitz-signed-recovery/native-pa
 /// The net value leaving the pool uses the complete signed i64 range.
 const BALANCE_BITS: u8 = i64::BITS as u8;
 
-/// BEEP parameters shared by the pinned proof and benchmark.
+/// BEEP parameters for the pinned Recovery proof.
 pub(super) const PROFILE: OpeningProfile<'static> = OpeningProfile {
     ladder: "beep:6-7",
     recursive_k: 3,
@@ -42,17 +44,37 @@ impl RecoveryKey {
     pub(super) fn from_circuit<const BINARY_BLAKE2B: bool>(
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
     ) -> Result<Self, String> {
-        Self::from_circuit_with_profile(circuit, PROFILE)
+        Self::compile(circuit, PROFILE, false)
     }
 
-    /// Compile the same recovery relation with a selected witness opening.
-    pub(super) fn from_circuit_with_profile<const BINARY_BLAKE2B: bool>(
+    /// Compile the Recovery relation with fewer committed advice and hash bits.
+    pub(super) fn from_circuit_with_reduced_witness<const BINARY_BLAKE2B: bool>(
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
         profile: OpeningProfile<'_>,
     ) -> Result<Self, String> {
+        Self::compile(circuit, profile, true)
+    }
+
+    fn compile<const BINARY_BLAKE2B: bool>(
+        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+        profile: OpeningProfile<'_>,
+        reduce_witness: bool,
+    ) -> Result<Self, String> {
         let layout = layout::Layout::from_circuit(circuit)?;
-        let (binary, recipe) = binary::compile(layout.leaves, layout.roots, &layout.hashes)?;
-        let key = Key::from_circuit_with_binary(
+        let builder = BinaryCircuitBuilder::new();
+        let builder = if reduce_witness {
+            builder.with_constant_folding()
+        } else {
+            builder
+        };
+        let (binary, recipe) =
+            binary::compile(builder, layout.leaves, layout.roots, &layout.hashes)?;
+        let compile_key = if reduce_witness {
+            Key::from_circuit_with_linear_advice_elimination
+        } else {
+            Key::from_circuit_with_binary
+        };
+        let key = compile_key(
             ROW_LOG,
             circuit,
             TRANSCRIPT_DOMAIN,
@@ -173,8 +195,13 @@ mod tests {
         let instances = instance_refs(&instances);
         let mut layout = layout::Layout::from_circuit(&circuit).unwrap();
         layout.hashes[0].digest.swap(0, 1);
-        let (binary, recipe) =
-            binary::compile(layout.leaves, layout.roots, &layout.hashes).unwrap();
+        let (binary, recipe) = binary::compile(
+            BinaryCircuitBuilder::new(),
+            layout.leaves,
+            layout.roots,
+            &layout.hashes,
+        )
+        .unwrap();
         let key = Key::from_circuit_with_binary(
             ROW_LOG,
             &circuit,
