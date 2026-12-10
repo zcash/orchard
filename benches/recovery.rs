@@ -64,19 +64,24 @@ fn main() {
         std::env::set_var("RAYON_NUM_THREADS", DEFAULT_RAYON_THREADS);
     }
 
-    let native = RecoveryBenchmarkFixture::build();
     let fixture = if std::env::var("HINOKI_MASKED_AKITA").as_deref() == Ok("0") {
-        Fixture::Native(native)
+        Fixture::Native(RecoveryBenchmarkFixture::build())
+    } else if std::env::var("HINOKI_SEPARATE_BINARY").as_deref() == Ok("0") {
+        Fixture::Akita(
+            RecoveryBenchmarkFixture::build()
+                .into_akita()
+                .expect("compile the masked Akita bridge"),
+        )
     } else {
-        let fixture = native
-            .into_akita()
-            .expect("compile the masked Akita bridge");
+        Fixture::Akita(RecoveryAkitaBenchmarkFixture::build_separated())
+    };
+    if let Fixture::Akita(fixture) = &fixture {
+        let (arithmetic, total) = fixture.opening_columns();
         println!(
-            "masked Akita commitment packed_words={}",
+            "masked Akita commitment packed_words={} arithmetic_columns={arithmetic}/{total}",
             fixture.packed_words()
         );
-        Fixture::Akita(fixture)
-    };
+    }
     let samples = std::env::var("HINOKI_MASKED_AKITA_SAMPLES").map_or(BENCHMARK_SAMPLES, |count| {
         count.parse().expect("number of warm samples")
     });

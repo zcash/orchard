@@ -234,6 +234,29 @@ impl fmt::Debug for RecoveryAkitaBenchmarkFixture {
 }
 
 impl RecoveryAkitaBenchmarkFixture {
+    /// Compile the fixture with binary-only witness columns.
+    pub fn build_separated() -> Self {
+        let (circuit, instance) = join_split_fixture();
+        let circuit = circuit.with_blake2b::<true>();
+        let key = AkitaRecoveryKey::compile_separated(&circuit, BENCHMARK_PROFILE)
+            .expect("compile Recovery with separate binary columns");
+        let paths = paths(&circuit).expect("membership witness");
+        Self {
+            circuit,
+            key,
+            instances: instance
+                .to_halo2_instance()
+                .try_into()
+                .expect("recovery instance columns"),
+            paths,
+        }
+    }
+
+    /// Arithmetic opening columns and total columns in the commitment grid.
+    pub fn opening_columns(&self) -> (usize, usize) {
+        self.key.key.opening_columns()
+    }
+
     /// Size of the masked BEEP commitment domain in packed words.
     pub fn packed_words(&self) -> usize {
         self.key.key.packed_words()
@@ -258,9 +281,21 @@ impl RecoveryAkitaBenchmarkFixture {
 
 #[test]
 fn masked_akita_recovery_binds_public_inputs() {
+    check_akita_public_inputs(RecoveryBenchmarkFixture::build().into_akita().unwrap());
+}
+
+#[test]
+fn separated_akita_recovery_binds_public_inputs() {
+    let fixture = RecoveryAkitaBenchmarkFixture::build_separated();
+    let (arithmetic, total) = fixture.opening_columns();
+    assert!(arithmetic < total);
+    check_akita_public_inputs(fixture);
+}
+
+#[cfg(test)]
+fn check_akita_public_inputs(fixture: RecoveryAkitaBenchmarkFixture) {
     use ff::Field;
 
-    let fixture = RecoveryBenchmarkFixture::build().into_akita().unwrap();
     let bytes = fixture.prove().unwrap().to_bytes();
     assert!(fixture.decode_and_verify(&bytes));
     let key = &fixture.key.key;

@@ -3,8 +3,8 @@
 use alloc::{string::String, vec, vec::Vec};
 
 use halo2_proofs::plonk::bitz::{
-    AkitaKey, AkitaProof, BinaryCircuitBuilder, InstanceShape, InstanceValue, Key, OpeningProfile,
-    Proof,
+    AkitaKey, AkitaProof, BinaryCircuit, BinaryCircuitBuilder, InstanceShape, InstanceValue, Key,
+    OpeningProfile, Proof,
 };
 
 use super::{
@@ -66,20 +66,7 @@ impl RecoveryKey {
         profile: OpeningProfile<'_>,
         reduce_witness: bool,
     ) -> Result<Self, String> {
-        let layout = layout::Layout::from_circuit(circuit)?;
-        let builder = BinaryCircuitBuilder::new();
-        let (builder, hash_word_budgets) = if reduce_witness {
-            (builder.with_constant_folding(), RECOVERY_HASH_WORD_BUDGETS)
-        } else {
-            (builder, [0; 2])
-        };
-        let (binary, recipe) = binary::compile(
-            builder,
-            layout.leaves,
-            layout.roots,
-            &layout.hashes,
-            hash_word_budgets,
-        )?;
+        let (binary, recipe) = compile_binary(circuit, reduce_witness)?;
         let compile_key = if reduce_witness {
             Key::from_circuit_with_linear_advice_elimination
         } else {
@@ -159,6 +146,22 @@ pub(super) struct AkitaRecoveryKey {
 }
 
 impl AkitaRecoveryKey {
+    pub(super) fn compile_separated<const BINARY_BLAKE2B: bool>(
+        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+        profile: OpeningProfile<'_>,
+    ) -> Result<Self, String> {
+        let (binary, recipe) = compile_binary(circuit, true)?;
+        let key = AkitaKey::from_circuit_with_separated_binary(
+            ROW_LOG,
+            circuit,
+            TRANSCRIPT_DOMAIN,
+            Some(instance_shape()),
+            binary,
+            profile,
+        )?;
+        Ok(Self { key, recipe })
+    }
+
     pub(super) fn prove_with_paths<const BINARY_BLAKE2B: bool>(
         &self,
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
@@ -169,6 +172,26 @@ impl AkitaRecoveryKey {
         self.key
             .prove_circuit_with_binary(circuit, instances, &inputs)
     }
+}
+
+fn compile_binary<const BINARY_BLAKE2B: bool>(
+    circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+    reduce_witness: bool,
+) -> Result<(BinaryCircuit, binary::Recipe), String> {
+    let layout = layout::Layout::from_circuit(circuit)?;
+    let builder = BinaryCircuitBuilder::new();
+    let (builder, hash_word_budgets) = if reduce_witness {
+        (builder.with_constant_folding(), RECOVERY_HASH_WORD_BUDGETS)
+    } else {
+        (builder, [0; 2])
+    };
+    Ok(binary::compile(
+        builder,
+        layout.leaves,
+        layout.roots,
+        &layout.hashes,
+        hash_word_budgets,
+    )?)
 }
 
 fn witness_inputs<const BINARY_BLAKE2B: bool>(
