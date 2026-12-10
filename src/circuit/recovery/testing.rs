@@ -151,7 +151,7 @@ pub(super) fn fixture_with_output_rho(
 
 /// Compact masking with the published Recovery benchmark geometry.
 const BENCHMARK_PROFILE: OpeningProfile<'static> = OpeningProfile {
-    ladder: "beep-mask-pallas-compact:6-7",
+    ladder: "beep-mask-pallas-compact:5-8",
     recursive_k: 4,
     query_grinding: 18,
     row_log: Some(17),
