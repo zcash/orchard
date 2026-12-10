@@ -1,6 +1,6 @@
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use orchard::circuit::RecoveryBenchmarkFixture;
+use orchard::circuit::{RecoveryAkitaBenchmarkFixture, RecoveryBenchmarkFixture};
 
 /// Default to one Rayon worker, while allowing a caller to select more.
 const DEFAULT_RAYON_THREADS: &str = "1";
@@ -29,6 +29,34 @@ fn peak_rss_bytes() -> Option<u64> {
     }
 }
 
+enum Fixture {
+    Native(RecoveryBenchmarkFixture),
+    Akita(RecoveryAkitaBenchmarkFixture),
+}
+
+impl Fixture {
+    fn prove(&self) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Native(fixture) => fixture.prove().map(|proof| proof.to_bytes()),
+            Self::Akita(fixture) => fixture.prove().map(|proof| proof.to_bytes()),
+        }
+    }
+
+    fn decode_and_verify(&self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Native(fixture) => fixture.decode_and_verify(bytes),
+            Self::Akita(fixture) => fixture.decode_and_verify(bytes),
+        }
+    }
+}
+
+fn clock() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+
 fn main() {
     // Rayon reads this when its global pool is first built. Set it before the
     // fixture constructs or proves anything, and honor an explicit override.
@@ -36,12 +64,30 @@ fn main() {
         std::env::set_var("RAYON_NUM_THREADS", DEFAULT_RAYON_THREADS);
     }
 
-    let fixture = RecoveryBenchmarkFixture::build();
-    for run in 0..=BENCHMARK_SAMPLES {
+    let native = RecoveryBenchmarkFixture::build();
+    let fixture = if std::env::var("HINOKI_MASKED_AKITA").as_deref() == Ok("0") {
+        Fixture::Native(native)
+    } else {
+        let fixture = native
+            .into_akita()
+            .expect("compile the masked Akita bridge");
+        println!(
+            "masked Akita commitment packed_words={}",
+            fixture.packed_words()
+        );
+        Fixture::Akita(fixture)
+    };
+    let samples = std::env::var("HINOKI_MASKED_AKITA_SAMPLES").map_or(BENCHMARK_SAMPLES, |count| {
+        count.parse().expect("number of warm samples")
+    });
+    println!("rss-key-ready {}", clock());
+    for run in 0..=samples {
+        let begin = clock();
         let start = Instant::now();
         let proof = fixture.prove().expect("synthesize and prove recovery");
-        let proof = proof.to_bytes();
         let synthesis_prove_ms = start.elapsed().as_secs_f64() * 1_000.0;
+        let end = clock();
+        println!("rss-proof-window {begin} {end}");
 
         let start = Instant::now();
         assert!(

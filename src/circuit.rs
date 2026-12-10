@@ -1419,7 +1419,7 @@ mod recovery;
 
 /// A checked fixture for benchmarking the experimental Ironwood recovery prover.
 #[cfg(feature = "recovery-circuit")]
-pub use recovery::RecoveryBenchmarkFixture;
+pub use recovery::{RecoveryAkitaBenchmarkFixture, RecoveryBenchmarkFixture};
 
 #[cfg(test)]
 mod benchmark;

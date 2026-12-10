@@ -13,7 +13,7 @@ use crate::{
 use group::Curve;
 use halo2_proofs::{
     circuit::Value,
-    plonk::bitz::{OpeningProfile, Proof},
+    plonk::bitz::{AkitaProof, OpeningProfile, Proof},
 };
 use proptest::{
     strategy::{Strategy, ValueTree},
@@ -21,7 +21,7 @@ use proptest::{
 };
 
 use super::{
-    proof::{paths, RecoveryKey},
+    proof::{paths, AkitaRecoveryKey, RecoveryKey},
     tree::{LegacyLeaf, RecoveryPath, RecoveryTree, DEPTH},
     Fp, InputNote, Instance, IronwoodJoinSplit, OutputNote, FIELD_BYTES, INSTANCE_COLUMNS, NOTES,
     SIGHASH_BYTES,
@@ -190,6 +190,16 @@ impl RecoveryBenchmarkFixture {
         }
     }
 
+    /// Use the compiled relation with the masked Akita bridge.
+    pub fn into_akita(self) -> Result<RecoveryAkitaBenchmarkFixture, String> {
+        Ok(RecoveryAkitaBenchmarkFixture {
+            circuit: self.circuit,
+            key: self.key.into_akita()?,
+            instances: self.instances,
+            paths: self.paths,
+        })
+    }
+
     /// Synthesize advice and generate a proof using the prepared key.
     pub fn prove(&self) -> Result<Proof, String> {
         self.key.prove_with_paths(
@@ -205,6 +215,62 @@ impl RecoveryBenchmarkFixture {
         Proof::from_bytes(key, bytes)
             .is_some_and(|proof| key.verify(&self.instances.each_ref().map(Vec::as_slice), &proof))
     }
+}
+
+/// The same Recovery benchmark with the experimental masked Akita bridge.
+pub struct RecoveryAkitaBenchmarkFixture {
+    circuit: IronwoodJoinSplit<true>,
+    key: AkitaRecoveryKey,
+    instances: [Vec<Fp>; INSTANCE_COLUMNS],
+    paths: [RecoveryPath; NOTES],
+}
+
+impl fmt::Debug for RecoveryAkitaBenchmarkFixture {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RecoveryAkitaBenchmarkFixture")
+            .finish_non_exhaustive()
+    }
+}
+
+impl RecoveryAkitaBenchmarkFixture {
+    /// Size of the masked BEEP commitment domain in packed words.
+    pub fn packed_words(&self) -> usize {
+        self.key.key.packed_words()
+    }
+
+    /// Synthesize the benchmark witness and generate a masked Akita proof.
+    pub fn prove(&self) -> Result<AkitaProof, String> {
+        self.key.prove_with_paths(
+            &self.circuit,
+            &self.instances.each_ref().map(Vec::as_slice),
+            &self.paths,
+        )
+    }
+
+    /// Decode the proof and bind it to the benchmark's public inputs.
+    pub fn decode_and_verify(&self, bytes: &[u8]) -> bool {
+        let key = &self.key.key;
+        AkitaProof::from_bytes(key, bytes)
+            .is_some_and(|proof| key.verify(&self.instances.each_ref().map(Vec::as_slice), &proof))
+    }
+}
+
+#[test]
+fn masked_akita_recovery_binds_public_inputs() {
+    use ff::Field;
+
+    let fixture = RecoveryBenchmarkFixture::build().into_akita().unwrap();
+    let bytes = fixture.prove().unwrap().to_bytes();
+    assert!(fixture.decode_and_verify(&bytes));
+    let key = &fixture.key.key;
+    let proof = AkitaProof::from_bytes(key, &bytes).unwrap();
+    for column in 0..INSTANCE_COLUMNS {
+        let mut changed = fixture.instances.clone();
+        changed[column][0] += Fp::ONE;
+        assert!(!key.verify(&changed.each_ref().map(Vec::as_slice), &proof));
+    }
+    assert!(!fixture.decode_and_verify(&bytes[..bytes.len() - 1]));
 }
 
 #[test]

@@ -3,7 +3,8 @@
 use alloc::{string::String, vec, vec::Vec};
 
 use halo2_proofs::plonk::bitz::{
-    BinaryCircuitBuilder, InstanceShape, InstanceValue, Key, OpeningProfile, Proof,
+    AkitaKey, AkitaProof, BinaryCircuitBuilder, InstanceShape, InstanceValue, Key, OpeningProfile,
+    Proof,
 };
 
 use super::{
@@ -113,14 +114,17 @@ impl RecoveryKey {
         instances: &[&[Fp]],
         paths: &[RecoveryPath; NOTES],
     ) -> Result<Proof, String> {
-        let preimages = if BINARY_BLAKE2B {
-            preimages::capture(circuit)?
-        } else {
-            Vec::new()
-        };
-        let inputs = self.recipe.witness_inputs(paths, &preimages)?;
+        let inputs = witness_inputs(&self.recipe, circuit, paths)?;
         self.key
             .prove_circuit_with_binary(circuit, instances, &inputs)
+    }
+
+    pub(super) fn into_akita(self) -> Result<AkitaRecoveryKey, String> {
+        let key = AkitaKey::from_hinoki(self.key).map_err(String::from)?;
+        Ok(AkitaRecoveryKey {
+            key,
+            recipe: self.recipe,
+        })
     }
 
     /// Verify all public inputs, including the anchor encoded in the primary column.
@@ -147,6 +151,39 @@ impl RecoveryKey {
     pub(super) fn key(&self) -> &Key {
         &self.key
     }
+}
+
+pub(super) struct AkitaRecoveryKey {
+    pub(super) key: AkitaKey,
+    recipe: binary::Recipe,
+}
+
+impl AkitaRecoveryKey {
+    pub(super) fn prove_with_paths<const BINARY_BLAKE2B: bool>(
+        &self,
+        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+        instances: &[&[Fp]],
+        paths: &[RecoveryPath; NOTES],
+    ) -> Result<AkitaProof, String> {
+        let inputs = witness_inputs(&self.recipe, circuit, paths)?;
+        self.key
+            .prove_circuit_with_binary(circuit, instances, &inputs)
+    }
+}
+
+fn witness_inputs<const BINARY_BLAKE2B: bool>(
+    recipe: &binary::Recipe,
+    circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+    paths: &[RecoveryPath; NOTES],
+) -> Result<Vec<bool>, String> {
+    let preimages = if BINARY_BLAKE2B {
+        preimages::capture(circuit)?
+    } else {
+        Vec::new()
+    };
+    recipe
+        .witness_inputs(paths, &preimages)
+        .map_err(String::from)
 }
 
 pub(super) fn paths<const BINARY_BLAKE2B: bool>(
