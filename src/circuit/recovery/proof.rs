@@ -42,6 +42,14 @@ impl RecoveryKey {
     pub(super) fn from_circuit<const BINARY_BLAKE2B: bool>(
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
     ) -> Result<Self, String> {
+        Self::from_circuit_with_profile(circuit, PROFILE)
+    }
+
+    /// Compile the same recovery relation with a selected witness opening.
+    pub(super) fn from_circuit_with_profile<const BINARY_BLAKE2B: bool>(
+        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+        profile: OpeningProfile<'_>,
+    ) -> Result<Self, String> {
         let layout = layout::Layout::from_circuit(circuit)?;
         let (binary, recipe) = binary::compile(layout.leaves, layout.roots, &layout.hashes)?;
         let key = Key::from_circuit_with_binary(
@@ -50,7 +58,7 @@ impl RecoveryKey {
             TRANSCRIPT_DOMAIN,
             Some(instance_shape()),
             binary,
-            PROFILE,
+            profile,
         )?;
         Ok(Self { key, recipe })
     }

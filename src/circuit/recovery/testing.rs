@@ -11,7 +11,10 @@ use crate::{
     Note, NoteVersion,
 };
 use group::Curve;
-use halo2_proofs::{circuit::Value, dev::MockProver, plonk::bitz::Proof};
+use halo2_proofs::{
+    circuit::Value,
+    plonk::bitz::{OpeningProfile, Proof},
+};
 use proptest::{
     strategy::{Strategy, ValueTree},
     test_runner::TestRunner,
@@ -21,7 +24,7 @@ use super::{
     proof::{paths, RecoveryKey},
     tree::{LegacyLeaf, RecoveryPath, RecoveryTree, DEPTH},
     Fp, InputNote, Instance, IronwoodJoinSplit, OutputNote, FIELD_BYTES, INSTANCE_COLUMNS, NOTES,
-    ROW_LOG, SIGHASH_BYTES,
+    SIGHASH_BYTES,
 };
 
 /// Nonzero input values under the external and internal address scopes.
@@ -146,6 +149,15 @@ pub(super) fn fixture_with_output_rho(
     (circuit, instance)
 }
 
+/// Compact masking with the published Recovery benchmark geometry.
+const BENCHMARK_PROFILE: OpeningProfile<'static> = OpeningProfile {
+    ladder: "beep-mask-pallas-compact:6-7",
+    recursive_k: 4,
+    query_grinding: 18,
+    row_log: Some(17),
+    final_log: 0,
+};
+
 /// The two-input, two-output recovery witness and its compiled Hinoki key.
 pub struct RecoveryBenchmarkFixture {
     circuit: IronwoodJoinSplit<true>,
@@ -162,15 +174,13 @@ impl fmt::Debug for RecoveryBenchmarkFixture {
 }
 
 impl RecoveryBenchmarkFixture {
-    /// Synthesize and check the circuit, then prepare the compiled key.
+    /// Prepare the compiled key for the compact Recovery benchmark.
     pub fn build() -> Self {
         let (circuit, instance) = join_split_fixture();
         let circuit = circuit.with_blake2b::<true>();
         let instances = instance.to_halo2_instance();
-        let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone())
-            .expect("recovery fixture synthesis must succeed");
-        fixture.assert_satisfied();
-        let key = RecoveryKey::from_circuit(&circuit).expect("compile recovery for Hinoki");
+        let key = RecoveryKey::from_circuit_with_profile(&circuit, BENCHMARK_PROFILE)
+            .expect("compile compact Recovery for Hinoki");
         let paths = paths(&circuit).expect("membership witness");
         Self {
             circuit,
