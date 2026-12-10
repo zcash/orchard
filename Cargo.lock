@@ -1152,7 +1152,7 @@ dependencies = [
 [[package]]
 name = "halo2_gadgets"
 version = "0.6.0"
-source = "git+https://github.com/zcash/halo2.git?rev=64b8146cc3903c2a02c4c4935a1aaa2a44750414#64b8146cc3903c2a02c4c4935a1aaa2a44750414"
+source = "git+https://github.com/zcash/halo2.git?rev=a65706e9aab395c1280a9e9d993d703c2dea3e39#a65706e9aab395c1280a9e9d993d703c2dea3e39"
 dependencies = [
  "arrayvec",
  "bitvec",
@@ -1180,7 +1180,7 @@ checksum = "47716fe1ae67969c5e0b2ef826f32db8c3be72be325e1aa3c1951d06b5575ec5"
 [[package]]
 name = "halo2_poseidon"
 version = "0.2.1"
-source = "git+https://github.com/zcash/halo2.git?rev=64b8146cc3903c2a02c4c4935a1aaa2a44750414#64b8146cc3903c2a02c4c4935a1aaa2a44750414"
+source = "git+https://github.com/zcash/halo2.git?rev=a65706e9aab395c1280a9e9d993d703c2dea3e39#a65706e9aab395c1280a9e9d993d703c2dea3e39"
 dependencies = [
  "bitvec",
  "ff",
@@ -1191,7 +1191,7 @@ dependencies = [
 [[package]]
 name = "halo2_proofs"
 version = "0.4.2"
-source = "git+https://github.com/zcash/halo2.git?rev=64b8146cc3903c2a02c4c4935a1aaa2a44750414#64b8146cc3903c2a02c4c4935a1aaa2a44750414"
+source = "git+https://github.com/zcash/halo2.git?rev=a65706e9aab395c1280a9e9d993d703c2dea3e39#a65706e9aab395c1280a9e9d993d703c2dea3e39"
 dependencies = [
  "blake2b_simd",
  "blake3",
@@ -1200,6 +1200,7 @@ dependencies = [
  "halo2_legacy_pdqsort",
  "indexmap 2.14.2",
  "maybe-rayon",
+ "num-bigint 0.4.4",
  "pasta_curves",
  "plotters",
  "rand 0.10.2",

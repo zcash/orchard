@@ -5,10 +5,16 @@
 
 use alloc::vec::Vec;
 use core::array;
+use halo2_gadgets::{
+    blake2b::binary::hash_with_tanuki, utilities::blake3::binary::derive_key_block_with_tanuki,
+};
+use halo2_proofs::plonk::bitz::{TanukiWordBuilder, TanukiWordCircuit};
 
 use ff::PrimeField;
 use halo2_gadgets::{
-    blake2b::{binary::hash as blake2b_hash, NIBBLES_PER_BYTE},
+    blake2b::{
+        binary::hash as blake2b_hash, DIGEST_WORDS, NIBBLES_PER_BYTE, PERSONALIZATION_BYTES,
+    },
     utilities::blake3::binary::derive_key_block,
 };
 use halo2_proofs::plonk::bitz::{BinaryCircuit, BinaryCircuitBuilder, BinaryWire, CellAddress};
@@ -27,6 +33,8 @@ const FIELD_BITS: usize = FIELD_BYTES * u8::BITS as usize;
 const CANONICAL_BITS: usize = Fp::NUM_BITS as usize;
 /// BLAKE3 words have the width specified by the BLAKE3 compression function.
 const WORD_BITS: usize = u32::BITS as usize;
+const BLOCK_WORDS: usize = blake3::BLOCK_LEN / core::mem::size_of::<u32>();
+const BLAKE2B_WORD_BITS: usize = u64::BITS as usize;
 /// A BLAKE3 chaining value consists of eight 32-bit words.
 const CV_WORDS: usize = blake3::OUT_LEN / core::mem::size_of::<u32>();
 /// Each root limb contains half of the BLAKE3 digest.
@@ -53,16 +61,45 @@ pub(super) fn compile(
     hashes: &[Blake2bCall],
     hash_word_budgets: [usize; 2],
 ) -> Result<(BinaryCircuit, Recipe), &'static str> {
+    let [membership, prf] = hash_word_budgets;
+    compile_with(
+        leaves,
+        roots,
+        hashes,
+        circuit.with_word_additions(0, membership),
+        prf,
+    )
+}
+
+pub(super) fn compile_tanuki(
+    leaves: [[CellAddress; LEAF_FIELDS]; NOTES],
+    roots: [[CellAddress; ROOT_LIMBS]; NOTES],
+    hashes: &[Blake2bCall],
+    defer_xors: bool,
+) -> Result<(TanukiWordCircuit, Recipe), &'static str> {
+    let builder = TanukiWordBuilder::default();
+    let builder = if defer_xors {
+        builder.with_deferred_xors()
+    } else {
+        builder
+    };
+    compile_with(leaves, roots, hashes, builder, 0)
+}
+
+fn compile_with<C: HashTrace>(
+    leaves: [[CellAddress; LEAF_FIELDS]; NOTES],
+    roots: [[CellAddress; ROOT_LIMBS]; NOTES],
+    hashes: &[Blake2bCall],
+    circuit: C,
+    prf_budget: usize,
+) -> Result<(C::Circuit, Recipe), &'static str> {
     if hashes.iter().any(|hash| {
         hash.preimage.len().checked_div(NIBBLES_PER_BYTE) != Some(hash.message_bytes)
             || !hash.preimage.len().is_multiple_of(NIBBLES_PER_BYTE)
     }) {
         return Err("BLAKE2b preimage must contain the declared number of whole bytes");
     }
-    let [membership_budget, prf_budget] = hash_word_budgets;
-    let mut builder = Builder {
-        circuit: circuit.with_word_additions(0, membership_budget),
-    };
+    let mut builder = Builder { circuit };
     for ([cmx, rho, _], roots) in leaves.into_iter().zip(roots) {
         let digest = builder.path([cmx, rho])?;
         let digest: Vec<_> = digest.into_iter().flatten().collect();
@@ -70,15 +107,15 @@ pub(super) fn compile(
             builder.circuit.bind(cell, bits)?;
         }
     }
-    builder.circuit = builder.circuit.with_word_additions(0, prf_budget);
+    builder.circuit = builder.circuit.with_prf_budget(prf_budget);
     let mut hash_bytes = Vec::with_capacity(hashes.len());
     for hash in hashes {
         builder.blake2b(hash)?;
         hash_bytes.push(hash.message_bytes);
     }
-    let circuit = builder.circuit.build();
+    let (circuit, input_count) = builder.circuit.finish();
     let recipe = Recipe {
-        input_count: circuit.input_count(),
+        input_count,
         hash_bytes,
     };
     Ok((circuit, recipe))
@@ -130,16 +167,142 @@ impl Recipe {
 
 type Word = [BinaryWire; WORD_BITS];
 
-struct Builder {
-    circuit: BinaryCircuitBuilder,
+trait HashTrace: Default {
+    type Circuit;
+
+    fn input(&mut self) -> Result<BinaryWire, &'static str>;
+    fn assign_zero(&mut self) -> Result<BinaryWire, &'static str>;
+    fn bind(&mut self, cell: CellAddress, bits: &[BinaryWire]) -> Result<(), &'static str>;
+    fn blake2b(
+        &mut self,
+        personalization: &[u8; PERSONALIZATION_BYTES],
+        message: &[BinaryWire],
+    ) -> Result<[[BinaryWire; BLAKE2B_WORD_BITS]; DIGEST_WORDS], &'static str>;
+    fn blake3(
+        &mut self,
+        context: &str,
+        block: &[Word; BLOCK_WORDS],
+    ) -> Result<[Word; CV_WORDS], &'static str>;
+    fn children(&mut self, direction: &BinaryWire, digest: &Word, sibling: &Word) -> (Word, Word);
+    fn finish(self) -> (Self::Circuit, usize);
+    fn with_prf_budget(self, _budget: usize) -> Self {
+        self
+    }
 }
 
-// Every nonconstant wire in these routines comes from the same checked builder.
-fn xor(left: BinaryWire, right: &BinaryWire) -> BinaryWire {
-    left.xor(right).expect("hash wires belong to one builder")
+impl HashTrace for BinaryCircuitBuilder {
+    fn with_prf_budget(self, budget: usize) -> Self {
+        self.with_word_additions(0, budget)
+    }
+    type Circuit = BinaryCircuit;
+
+    fn input(&mut self) -> Result<BinaryWire, &'static str> {
+        BinaryCircuitBuilder::input(self)
+    }
+
+    fn assign_zero(&mut self) -> Result<BinaryWire, &'static str> {
+        self.assign(BinaryWire::constant(false), None)
+    }
+
+    fn bind(&mut self, cell: CellAddress, bits: &[BinaryWire]) -> Result<(), &'static str> {
+        BinaryCircuitBuilder::bind(self, cell, bits)
+    }
+
+    fn blake2b(
+        &mut self,
+        personalization: &[u8; PERSONALIZATION_BYTES],
+        message: &[BinaryWire],
+    ) -> Result<[[BinaryWire; BLAKE2B_WORD_BITS]; DIGEST_WORDS], &'static str> {
+        blake2b_hash(self, personalization, message)
+    }
+
+    fn blake3(
+        &mut self,
+        context: &str,
+        block: &[Word; BLOCK_WORDS],
+    ) -> Result<[Word; CV_WORDS], &'static str> {
+        derive_key_block(self, context, block)
+    }
+
+    fn children(&mut self, direction: &BinaryWire, digest: &Word, sibling: &Word) -> (Word, Word) {
+        let xor = |left: BinaryWire, right: &BinaryWire| {
+            left.xor(right).expect("hash wires belong to one builder")
+        };
+        let swaps: Word = array::from_fn(|i| {
+            let difference = xor(digest[i].clone(), &sibling[i]);
+            self.assign(BinaryWire::default(), Some([difference, direction.clone()]))
+                .expect("hash wires and slot count are valid")
+        });
+        (
+            array::from_fn(|i| xor(digest[i].clone(), &swaps[i])),
+            array::from_fn(|i| xor(sibling[i].clone(), &swaps[i])),
+        )
+    }
+
+    fn finish(self) -> (Self::Circuit, usize) {
+        let circuit = self.build();
+        let inputs = circuit.input_count();
+        (circuit, inputs)
+    }
 }
 
-impl Builder {
+impl HashTrace for TanukiWordBuilder {
+    type Circuit = TanukiWordCircuit;
+
+    fn input(&mut self) -> Result<BinaryWire, &'static str> {
+        TanukiWordBuilder::input(self)
+    }
+
+    fn assign_zero(&mut self) -> Result<BinaryWire, &'static str> {
+        self.assign(&BinaryWire::constant(false))
+    }
+
+    fn bind(&mut self, cell: CellAddress, bits: &[BinaryWire]) -> Result<(), &'static str> {
+        TanukiWordBuilder::bind(self, cell, bits)
+    }
+
+    fn blake2b(
+        &mut self,
+        personalization: &[u8; PERSONALIZATION_BYTES],
+        message: &[BinaryWire],
+    ) -> Result<[[BinaryWire; BLAKE2B_WORD_BITS]; DIGEST_WORDS], &'static str> {
+        hash_with_tanuki(self, personalization, message)
+    }
+
+    fn blake3(
+        &mut self,
+        context: &str,
+        block: &[Word; BLOCK_WORDS],
+    ) -> Result<[Word; CV_WORDS], &'static str> {
+        derive_key_block_with_tanuki(self, context, block)
+    }
+
+    fn children(&mut self, direction: &BinaryWire, digest: &Word, sibling: &Word) -> (Word, Word) {
+        (
+            array::from_fn(|i| {
+                self.select(&digest[i], &sibling[i], direction)
+                    .expect("valid hash wires")
+            }),
+            array::from_fn(|i| {
+                self.select(&sibling[i], &digest[i], direction)
+                    .expect("valid hash wires")
+            }),
+        )
+    }
+
+    fn finish(self) -> (Self::Circuit, usize) {
+        let circuit = self.build();
+        let inputs = circuit.input_count();
+        (circuit, inputs)
+    }
+}
+
+#[derive(Default)]
+struct Builder<C: HashTrace> {
+    circuit: C,
+}
+
+impl<C: HashTrace> Builder<C> {
     fn input(&mut self) -> BinaryWire {
         self.circuit
             .input()
@@ -150,12 +313,6 @@ impl Builder {
         array::from_fn(|_| self.input())
     }
 
-    fn assign(&mut self, linear: BinaryWire, product: Option<[BinaryWire; 2]>) -> BinaryWire {
-        self.circuit
-            .assign(linear, product)
-            .expect("hash wires and slot count are valid")
-    }
-
     /// Bind the binary hash's input nibbles and digest words to the field circuit.
     fn blake2b(&mut self, call: &Blake2bCall) -> Result<(), &'static str> {
         let message: Vec<_> = (0..call.preimage.len() * NIBBLE_BITS)
@@ -164,22 +321,11 @@ impl Builder {
         for (&cell, bits) in call.preimage.iter().zip(message.chunks_exact(NIBBLE_BITS)) {
             self.circuit.bind(cell, bits)?;
         }
-        let digest = blake2b_hash(&mut self.circuit, &call.personalization, &message)?;
+        let digest = self.circuit.blake2b(&call.personalization, &message)?;
         for (cell, word) in call.digest.into_iter().zip(digest) {
             self.circuit.bind(cell, &word)?;
         }
         Ok(())
-    }
-
-    fn children(&mut self, direction: &BinaryWire, digest: &Word, sibling: &Word) -> (Word, Word) {
-        let swaps: Word = array::from_fn(|i| {
-            let difference = xor(digest[i].clone(), &sibling[i]);
-            self.assign(BinaryWire::default(), Some([difference, direction.clone()]))
-        });
-        (
-            array::from_fn(|i| xor(digest[i].clone(), &swaps[i])),
-            array::from_fn(|i| xor(sibling[i].clone(), &swaps[i])),
-        )
     }
 
     fn path(
@@ -193,22 +339,22 @@ impl Builder {
             self.circuit.bind(cell, &coordinate)?;
             leaf.extend(coordinate);
             // Hash all 256 encoding bits, but never let the witness choose bit 255.
-            leaf.push(self.assign(BinaryWire::constant(false), None));
+            leaf.push(self.circuit.assign_zero()?);
         }
         let leaf =
             array::from_fn(|word| array::from_fn(|bit| leaf[word * WORD_BITS + bit].clone()));
-        let mut digest = derive_key_block(&mut self.circuit, LEAF_CONTEXT, &leaf)?;
+        let mut digest = self.circuit.blake3(LEAF_CONTEXT, &leaf)?;
         for level in 0..DEPTH {
             let direction = self.input();
             let sibling: [Word; CV_WORDS] = array::from_fn(|_| self.input_word());
             let pairs: [(Word, Word); CV_WORDS] =
-                array::from_fn(|i| self.children(&direction, &digest[i], &sibling[i]));
+                array::from_fn(|i| self.circuit.children(&direction, &digest[i], &sibling[i]));
             let mut block = array::from_fn(|_| array::from_fn(|_| BinaryWire::default()));
             for (i, (left, right)) in pairs.into_iter().enumerate() {
                 block[i] = left;
                 block[i + CV_WORDS] = right;
             }
-            digest = derive_key_block(&mut self.circuit, &node_context(level), &block)?;
+            digest = self.circuit.blake3(&node_context(level), &block)?;
         }
         Ok(digest)
     }

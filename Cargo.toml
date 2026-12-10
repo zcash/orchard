@@ -137,8 +137,8 @@ debug = true
 [profile.bench]
 debug = true
 
-# Halo 2 PR #1019 provides Hinoki and the recovery gadgets.
+# Tanuki experiment with the Recovery gadgets from Halo 2 PR #1019.
 [patch.crates-io]
-halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "64b8146cc3903c2a02c4c4935a1aaa2a44750414" }
-halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "64b8146cc3903c2a02c4c4935a1aaa2a44750414" }
-halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "64b8146cc3903c2a02c4c4935a1aaa2a44750414" }
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "a65706e9aab395c1280a9e9d993d703c2dea3e39" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "a65706e9aab395c1280a9e9d993d703c2dea3e39" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "a65706e9aab395c1280a9e9d993d703c2dea3e39" }

@@ -119,7 +119,9 @@ mod proof;
 mod testing;
 mod tree;
 
-pub use testing::{RecoveryAkitaBenchmarkFixture, RecoveryBenchmarkFixture};
+pub use testing::{
+    RecoveryAkitaBenchmarkFixture, RecoveryBenchmarkFixture, RecoveryTanukiBenchmarkFixture,
+};
 #[cfg(test)]
 mod tests;
 

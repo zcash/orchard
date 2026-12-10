@@ -1,9 +1,13 @@
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use orchard::circuit::{RecoveryAkitaBenchmarkFixture, RecoveryBenchmarkFixture};
+use orchard::circuit::{
+    RecoveryAkitaBenchmarkFixture, RecoveryBenchmarkFixture, RecoveryTanukiBenchmarkFixture,
+};
 
 /// Default to one Rayon worker, while allowing a caller to select more.
 const DEFAULT_RAYON_THREADS: &str = "1";
+/// Cap substitution at the existing degree of the Recovery gates.
+const COMPACT_ADVICE_DEGREE: usize = 5;
 /// Number of measured proofs after one warm-up.
 const BENCHMARK_SAMPLES: usize = 10;
 
@@ -32,6 +36,7 @@ fn peak_rss_bytes() -> Option<u64> {
 enum Fixture {
     Native(RecoveryBenchmarkFixture),
     Akita(RecoveryAkitaBenchmarkFixture),
+    Tanuki(RecoveryTanukiBenchmarkFixture),
 }
 
 impl Fixture {
@@ -39,6 +44,7 @@ impl Fixture {
         match self {
             Self::Native(fixture) => fixture.prove().map(|proof| proof.to_bytes()),
             Self::Akita(fixture) => fixture.prove().map(|proof| proof.to_bytes()),
+            Self::Tanuki(fixture) => fixture.prove().map(|proof| proof.to_bytes()),
         }
     }
 
@@ -46,6 +52,7 @@ impl Fixture {
         match self {
             Self::Native(fixture) => fixture.decode_and_verify(bytes),
             Self::Akita(fixture) => fixture.decode_and_verify(bytes),
+            Self::Tanuki(fixture) => fixture.decode_and_verify(bytes),
         }
     }
 }
@@ -64,8 +71,48 @@ fn main() {
         std::env::set_var("RAYON_NUM_THREADS", DEFAULT_RAYON_THREADS);
     }
 
-    let fixture = if std::env::var("HINOKI_MASKED_AKITA").as_deref() == Ok("0") {
+    let compact_degree = std::env::var("HINOKI_COMPACT_ADVICE_DEGREE")
+        .ok()
+        .map(|degree| degree.parse().expect("polynomial degree"));
+    let fixture = if let Ok(mode) = std::env::var("HINOKI_TANUKI") {
+        let budgets = std::env::var("TANUKI_WORD_BUDGETS").ok().map(|value| {
+            let (a, b) = value.split_once(',').expect("two word budgets");
+            [
+                a.parse().expect("membership budget"),
+                b.parse().expect("PRF budget"),
+            ]
+        });
+        let ladder = std::env::var("TANUKI_LADDER")
+            .unwrap_or_else(|_| "beep-mask-pallas-compact:6-8".to_owned());
+        let profile = halo2_proofs::plonk::bitz::OpeningProfile {
+            ladder: &ladder,
+            recursive_k: 3,
+            query_grinding: 18,
+            row_log: Some(
+                std::env::var("TANUKI_ROW_LOG").map_or(16, |log| log.parse().expect("row log")),
+            ),
+            final_log: 0,
+        };
+        Fixture::Tanuki(
+            RecoveryBenchmarkFixture::build()
+                .into_tanuki(
+                    mode.starts_with("full"),
+                    mode != "full",
+                    (mode == "full-compact")
+                        .then_some(compact_degree.unwrap_or(COMPACT_ADVICE_DEGREE)),
+                    profile,
+                    budgets,
+                )
+                .expect("compile compact Tanuki"),
+        )
+    } else if std::env::var("HINOKI_MASKED_AKITA").as_deref() == Ok("0") {
         Fixture::Native(RecoveryBenchmarkFixture::build())
+    } else if let Some(degree) = compact_degree {
+        Fixture::Akita(
+            RecoveryBenchmarkFixture::build()
+                .into_akita_with_compact_advice(degree)
+                .expect("compile the compact masked Akita bridge"),
+        )
     } else if std::env::var("HINOKI_SEPARATE_BINARY").as_deref() == Ok("0") {
         Fixture::Akita(
             RecoveryBenchmarkFixture::build()

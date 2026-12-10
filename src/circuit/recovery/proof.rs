@@ -4,7 +4,7 @@ use alloc::{string::String, vec, vec::Vec};
 
 use halo2_proofs::plonk::bitz::{
     AkitaKey, AkitaProof, BinaryCircuit, BinaryCircuitBuilder, InstanceShape, InstanceValue, Key,
-    OpeningProfile, Proof,
+    OpeningProfile, Proof, TanukiKey, TanukiProof,
 };
 
 use super::{
@@ -50,7 +50,7 @@ impl RecoveryKey {
     pub(super) fn from_circuit<const BINARY_BLAKE2B: bool>(
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
     ) -> Result<Self, String> {
-        Self::compile(circuit, PROFILE, false)
+        Self::compile(circuit, PROFILE, false, [0; 2], None)
     }
 
     /// Compile the reduced Recovery relation with word-level hash additions.
@@ -58,29 +58,97 @@ impl RecoveryKey {
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
         profile: OpeningProfile<'_>,
     ) -> Result<Self, String> {
-        Self::compile(circuit, profile, true)
+        Self::compile(circuit, profile, true, RECOVERY_HASH_WORD_BUDGETS, None)
     }
 
     fn compile<const BINARY_BLAKE2B: bool>(
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
         profile: OpeningProfile<'_>,
         reduce_witness: bool,
+        budgets: [usize; 2],
+        compact_advice: Option<usize>,
     ) -> Result<Self, String> {
-        let (binary, recipe) = compile_binary(circuit, reduce_witness)?;
-        let compile_key = if reduce_witness {
-            Key::from_circuit_with_linear_advice_elimination
+        let (binary, recipe) = compile_binary(circuit, reduce_witness, budgets)?;
+        let key = if let Some(degree) = compact_advice {
+            Key::from_circuit_with_compact_advice(
+                ROW_LOG,
+                circuit,
+                TRANSCRIPT_DOMAIN,
+                Some(instance_shape()),
+                binary,
+                degree,
+                profile,
+            )
         } else {
-            Key::from_circuit_with_binary
-        };
-        let key = compile_key(
-            ROW_LOG,
-            circuit,
-            TRANSCRIPT_DOMAIN,
-            Some(instance_shape()),
-            binary,
-            profile,
-        )?;
+            let compile_key = if reduce_witness {
+                Key::from_circuit_with_linear_advice_elimination
+            } else {
+                Key::from_circuit_with_binary
+            };
+            compile_key(
+                ROW_LOG,
+                circuit,
+                TRANSCRIPT_DOMAIN,
+                Some(instance_shape()),
+                binary,
+                profile,
+            )
+        }?;
         Ok(Self { key, recipe })
+    }
+
+    pub(super) fn into_tanuki<const BINARY_BLAKE2B: bool>(
+        self,
+        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+        profile: OpeningProfile<'_>,
+        full: bool,
+        defer_xors: bool,
+        compact_advice: Option<usize>,
+        budgets: Option<[usize; 2]>,
+    ) -> Result<TanukiRecoveryKey, String> {
+        if full {
+            let layout = layout::Layout::from_circuit(circuit)?;
+            let (word, recipe) =
+                binary::compile_tanuki(layout.leaves, layout.roots, &layout.hashes, defer_xors)?;
+            let key = if let Some(degree) = compact_advice {
+                TanukiKey::from_circuit_with_compact_advice(
+                    ROW_LOG,
+                    circuit,
+                    TRANSCRIPT_DOMAIN,
+                    Some(instance_shape()),
+                    word,
+                    degree,
+                    profile,
+                )
+            } else {
+                TanukiKey::from_circuit(
+                    ROW_LOG,
+                    circuit,
+                    TRANSCRIPT_DOMAIN,
+                    Some(instance_shape()),
+                    word,
+                    profile,
+                )
+            }?;
+            Ok(TanukiRecoveryKey { key, recipe })
+        } else {
+            let current = if budgets.is_some() || compact_advice.is_some() {
+                Self::compile(
+                    circuit,
+                    profile,
+                    true,
+                    budgets.unwrap_or(RECOVERY_HASH_WORD_BUDGETS),
+                    compact_advice,
+                )?
+            } else {
+                self
+            };
+            let key = TanukiKey::from_binary_frontend(current.key, profile)?;
+            Ok(TanukiRecoveryKey {
+                key,
+                recipe: current.recipe,
+            })
+        }
     }
 
     /// Prove with the protocol-derived hash preimages and membership witnesses.
@@ -104,6 +172,21 @@ impl RecoveryKey {
         let inputs = witness_inputs(&self.recipe, circuit, paths)?;
         self.key
             .prove_circuit_with_binary(circuit, instances, &inputs)
+    }
+
+    pub(super) fn compact_akita<const BINARY_BLAKE2B: bool>(
+        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+        profile: OpeningProfile<'_>,
+        degree: usize,
+    ) -> Result<AkitaRecoveryKey, String> {
+        Self::compile(
+            circuit,
+            profile,
+            true,
+            RECOVERY_HASH_WORD_BUDGETS,
+            Some(degree),
+        )?
+        .into_akita()
     }
 
     pub(super) fn into_akita(self) -> Result<AkitaRecoveryKey, String> {
@@ -150,7 +233,7 @@ impl AkitaRecoveryKey {
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
         profile: OpeningProfile<'_>,
     ) -> Result<Self, String> {
-        let (binary, recipe) = compile_binary(circuit, true)?;
+        let (binary, recipe) = compile_binary(circuit, true, RECOVERY_HASH_WORD_BUDGETS)?;
         let key = AkitaKey::from_circuit_with_separated_binary(
             ROW_LOG,
             circuit,
@@ -174,14 +257,32 @@ impl AkitaRecoveryKey {
     }
 }
 
+pub(super) struct TanukiRecoveryKey {
+    pub(super) key: TanukiKey,
+    recipe: binary::Recipe,
+}
+
+impl TanukiRecoveryKey {
+    pub(super) fn prove_with_paths<const BINARY_BLAKE2B: bool>(
+        &self,
+        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+        instances: &[&[Fp]],
+        paths: &[RecoveryPath; NOTES],
+    ) -> Result<TanukiProof, String> {
+        let inputs = witness_inputs(&self.recipe, circuit, paths)?;
+        self.key.prove_circuit(circuit, instances, &inputs)
+    }
+}
+
 fn compile_binary<const BINARY_BLAKE2B: bool>(
     circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
     reduce_witness: bool,
+    budgets: [usize; 2],
 ) -> Result<(BinaryCircuit, binary::Recipe), String> {
     let layout = layout::Layout::from_circuit(circuit)?;
     let builder = BinaryCircuitBuilder::new();
     let (builder, hash_word_budgets) = if reduce_witness {
-        (builder.with_constant_folding(), RECOVERY_HASH_WORD_BUDGETS)
+        (builder.with_constant_folding(), budgets)
     } else {
         (builder, [0; 2])
     };
