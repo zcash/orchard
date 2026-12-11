@@ -1849,6 +1849,7 @@ dependencies = [
  "incrementalmerkletree",
  "inferno",
  "lazy_static",
+ "libc",
  "memuse",
  "nonempty",
  "pasta_curves",

@@ -116,7 +116,10 @@ mod note;
 mod payment;
 mod prf_expand;
 mod proof;
+mod testing;
 mod tree;
+
+pub use testing::{RecoveryBenchmarkFixture, RecoveryFp64BenchmarkFixture};
 
 type Cell = AssignedCell<Fp, Fp>;
 
