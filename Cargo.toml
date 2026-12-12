@@ -109,6 +109,10 @@ zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroi
 # Sinsemilla's position-weighted tables, built on first use, covering Orchard Merkle messages.
 runtime-precomputation = ["sinsemilla/merkle-table"]
 
+[[example]]
+name = "transcribe_action_circuit"
+required-features = ["circuit"]
+
 [[bench]]
 name = "note_decryption"
 harness = false
