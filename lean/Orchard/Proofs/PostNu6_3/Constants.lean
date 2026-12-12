@@ -1,0 +1,100 @@
+-- Replayed from Orchard/Proofs/FixedPostNu6_2/Constants.lean by scripts/proofgen/replay.py. Do not edit.
+module
+
+public import Orchard.Proofs.PostNu6_3.Table
+public import Orchard.Proofs.Gadgets.MulFixed.CommitIvkR
+public import Orchard.Proofs.Gadgets.MulFixed.NoteCommitR
+public import Orchard.Proofs.Gadgets.MulFixed.NullifierK
+public import Orchard.Proofs.Gadgets.MulFixed.SpendAuthG
+public import Orchard.Proofs.Gadgets.MulFixed.ValueCommitR
+public import Orchard.Proofs.Gadgets.MulFixed.ValueCommitV
+public import Orchard.Proofs.Gadgets.Sinsemilla
+public import Orchard.Spec.Action
+public import Halo2.Gadgets.Ecc.MulFixed.Table
+public import Halo2.Gadgets.Sinsemilla.HashToPoint
+
+/-!
+# What the proofs need of the circuit's constants
+
+The specification's generators are parameters (`Orchard.Spec.Params`), because
+hashing to the curve is not defined here. The circuit fixes numbers derived from
+them: the Sinsemilla generator table, the starting points of its hashes, and the
+window tables of its fixed bases. `Constants params` states that the numbers this
+transcription fixes are the ones derived from `params`. It is a closed statement:
+it mentions no assignment. `Orchard/Proofs/PostNu6_3/Generators.lean` proves it
+of the generators whose coordinates the implementation has.
+
+`Constants` gathers one hypothesis for each gadget: `MerkleConstants`,
+`CommitIvkConsts`, `NoteCommitConsts`, `ValueCommitConsts`, and the window tables of
+the nullifier base and of the spend authorization base.
+-/
+
+@[expose] public section
+
+namespace Orchard.Circuit.PostNu6_3
+open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc Halo2.Gadgets.Ecc.MulFixed
+open Orchard.Spec Orchard.Proofs.Gadgets.MulFixed Orchard.Proofs.Gadgets.Sinsemilla
+
+/-- The circuit's lookup table holds the Sinsemilla generators of `params`: it is the
+generator table of `Halo2.Gadgets.Sinsemilla.HashToPoint` for `params.sinsemillaS`. -/
+abbrev SinsemillaConstants (params : Params) : Prop :=
+  Sinsemilla.HashToPoint.GeneratorTable params.sinsemillaS
+    (Table.«generator_table» : List (Fp × Fp × Fp))
+
+/-- The constants of the Merkle gadget are those of `params`: the lookup table holds
+the Sinsemilla generators, and the cells that the `hash_to_point` regions of the
+Merkle path fix hold the coordinates of `Q("z.cash:Orchard-MerkleCRH")`. -/
+structure MerkleConstants (params : Params) : Prop where
+  table : SinsemillaConstants params
+  merkleCRHQ : coords params.merkleCRHQ =
+    (9991206725476878888751475603038274618448000607209514551456795194094072219296,
+     24209798415301550423396126020228723009317736024280831393239261884225294625378)
+
+/-- The constants of the CommitIvk gadget are those of `params`. -/
+structure CommitIvkConsts (params : Params) : Prop where
+  /-- The lookup table holds the Sinsemilla generators. -/
+  table : SinsemillaConstants params
+  /-- The cells that the `hash_to_point` region of CommitIvk fixes hold the
+  coordinates of `Q("z.cash:Orchard-CommitIvk-M")`. -/
+  commitIvkQ : coords params.commitIvkQ =
+    (2593820817260930114322133467408868473290945477826616247349533151445648376562,
+     12214744946019415453501880094709511126888074367290315326445800415816181472958)
+  /-- `commitIvkRTable` is the 85-window table of the randomness base. -/
+  commitIvkR : IsWindowTable 84 params.commitIvkR commitIvkRTable
+
+/-- The constants of the NoteCommit gadgets are those of `params`: the lookup table
+holds the Sinsemilla generators, the cells that the `hash_to_point` regions of the two
+note commitments fix hold the coordinates of `Q("z.cash:Orchard-NoteCommit-M")`, and
+`noteCommitRTable`, the numbers the fixed-base multiplications fix, is a window table
+of `GroupHash^ℙ("z.cash:Orchard-NoteCommit-r", "")`. -/
+structure NoteCommitConsts (params : Params) : Prop where
+  table : SinsemillaConstants params
+  noteCommitQ : coords params.noteCommitQ =
+    (10629404576683096409262958701336170057000067777256141967953463442979689100381,
+     22898949290933268079297281211505753011910178734473470279111609228438645877859)
+  r : IsWindowTable 84 params.noteCommitR noteCommitRTable
+
+/-- The fixed cells of the regions that compute `cv_net` are the window tables of the
+value commitment bases of `params`. -/
+structure ValueCommitConsts (params : Params) : Prop where
+  /-- `valueCommitVTable` is the 22-window table of the value base. -/
+  v : IsWindowTable 21 params.valueCommitV valueCommitVTable
+  /-- `valueCommitRTable` is the 85-window table of the randomness base. -/
+  r : IsWindowTable 84 params.valueCommitR valueCommitRTable
+
+/-- The constants the circuit fixes are derived from the generators `params`. -/
+structure Constants (params : Params) : Prop where
+  /-- The Sinsemilla table and the starting point of `MerkleCRH`. -/
+  merkle : MerkleConstants params
+  /-- The starting point and the randomness base of `Commit^ivk`. -/
+  commitIvk : CommitIvkConsts params
+  /-- The starting point and the randomness base of `NoteCommit`. -/
+  noteCommit : NoteCommitConsts params
+  /-- The two bases of `ValueCommit`. -/
+  valueCommit : ValueCommitConsts params
+  /-- The nullifier base. -/
+  nullifierK : IsWindowTable 84 params.nullifierK nullifierKTable
+  /-- The spend authorization base. -/
+  spendAuthG : IsWindowTable 84 params.spendAuthG spendAuthGTable
+
+end Orchard.Circuit.PostNu6_3
