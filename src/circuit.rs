@@ -550,14 +550,16 @@ impl Circuit {
                 ecc_chip.clone(),
                 layouter.namespace(|| "cm_old"),
                 self.cm_old.as_ref().map(|cm| cm.inner().to_affine()),
-            )?;
+            )?
+            .declare(layouter, "cm_old")?;
 
             // Witness g_d_old
             let g_d_old = NonIdentityPoint::new(
                 ecc_chip.clone(),
                 layouter.namespace(|| "gd_old"),
                 self.g_d_old.as_ref().map(|gd| gd.to_affine()),
-            )?;
+            )?
+            .declare(layouter, "g_d_old")?;
 
             // Witness ak_P.
             let ak_P: Value<pallas::Point> = self.ak.as_ref().map(|ak| ak.into());
@@ -565,7 +567,8 @@ impl Circuit {
                 ecc_chip.clone(),
                 layouter.namespace(|| "witness ak_P"),
                 ak_P.map(|ak_P| ak_P.to_affine()),
-            )?;
+            )?
+            .declare(layouter, "ak_P")?;
 
             // Witness nk.
             let nk = assign_free_advice(
@@ -591,6 +594,30 @@ impl Circuit {
             (psi_old, rho_old, cm_old, g_d_old, ak_P, nk, v_old, v_new)
         };
 
+        // Declare which cells hold the protocol-level values of the Action statement,
+        // for tooling that describes the circuit. A declaration constrains nothing.
+        // Points, scalars, and the Merkle path are declared where they are witnessed.
+        layouter.declare_value(|| "psi_old", || [psi_old.cell()])?;
+        layouter.declare_value(|| "rho_old", || [rho_old.cell()])?;
+        layouter.declare_value(|| "nk", || [nk.cell()])?;
+        layouter.declare_value(|| "v_old", || [v_old.cell()])?;
+        layouter.declare_value(|| "v_new", || [v_new.cell()])?;
+
+        // Declare the public inputs that every circuit version consumes.
+        for (name, row) in [
+            ("anchor", ANCHOR),
+            ("cv_net_x", CV_NET_X),
+            ("cv_net_y", CV_NET_Y),
+            ("nf_old", NF_OLD),
+            ("rk_x", RK_X),
+            ("rk_y", RK_Y),
+            ("cmx", CMX),
+            ("enable_spend", ENABLE_SPEND),
+            ("enable_output", ENABLE_OUTPUT),
+        ] {
+            layouter.declare_instance(|| name, config.primary, row)?;
+        }
+
         // Merkle path validity check (https://p.z.cash/ZKS:action-merkle-path-validity?partial).
         let root = {
             let path = self
@@ -601,10 +628,12 @@ impl Circuit {
                 OrchardHashDomains::MerkleCrh,
                 self.pos,
                 path,
-            );
+            )
+            .declare("path", "pos");
             let leaf = cm_old.extract_p().inner().clone();
             merkle_inputs.calculate_root(layouter.namespace(|| "Merkle path"), leaf)?
         };
+        layouter.declare_intermediate(|| "root", || [root.cell()])?;
 
         // Value commitment integrity (https://p.z.cash/ZKS:action-cv-net-integrity?partial).
         let v_net_magnitude_sign = {
@@ -647,7 +676,8 @@ impl Circuit {
                 ecc_chip.clone(),
                 layouter.namespace(|| "rcv"),
                 self.rcv.as_ref().map(|rcv| rcv.inner()),
-            )?;
+            )?
+            .declare(layouter, "rcv")?;
 
             let cv_net = gadget::value_commit_orchard(
                 layouter.namespace(|| "cv_net = ValueCommit^Orchard_rcv(v_net)"),
@@ -663,6 +693,10 @@ impl Circuit {
             // Return the magnitude and sign so we can use them in the Orchard gate.
             v_net_magnitude_sign
         };
+        layouter.declare_intermediate(
+            || "v_net",
+            || [v_net_magnitude_sign.0.cell(), v_net_magnitude_sign.1.cell()],
+        )?;
 
         // Nullifier integrity (https://p.z.cash/ZKS:action-nullifier-integrity).
         let nf_old = {
@@ -686,7 +720,8 @@ impl Circuit {
         // Spend authority (https://p.z.cash/ZKS:action-spend-authority)
         {
             let alpha =
-                ScalarFixed::new(ecc_chip.clone(), layouter.namespace(|| "alpha"), self.alpha)?;
+                ScalarFixed::new(ecc_chip.clone(), layouter.namespace(|| "alpha"), self.alpha)?
+                    .declare(layouter, "alpha")?;
 
             // alpha_commitment = [alpha] SpendAuthG
             let (alpha_commitment, _) = {
@@ -711,7 +746,8 @@ impl Circuit {
                     ecc_chip.clone(),
                     layouter.namespace(|| "rivk"),
                     self.rivk.map(|rivk| rivk.inner()),
-                )?;
+                )?
+                .declare(layouter, "rivk")?;
 
                 gadget::commit_ivk(
                     config.sinsemilla_chip_1(),
@@ -723,6 +759,7 @@ impl Circuit {
                     rivk,
                 )?
             };
+            layouter.declare_intermediate(|| "ivk", || [ivk.inner().cell()])?;
             let ivk =
                 ScalarVar::from_base(ecc_chip.clone(), layouter.namespace(|| "ivk"), ivk.inner())?;
 
@@ -742,7 +779,8 @@ impl Circuit {
                 ecc_chip.clone(),
                 layouter.namespace(|| "witness pk_d_old"),
                 self.pk_d_old.map(|pk_d_old| pk_d_old.inner().to_affine()),
-            )?;
+            )?
+            .declare(layouter, "pk_d_old")?;
             derived_pk_d_old
                 .constrain_equal(layouter.namespace(|| "pk_d_old equality"), &pk_d_old)?;
 
@@ -755,7 +793,8 @@ impl Circuit {
                 ecc_chip.clone(),
                 layouter.namespace(|| "rcm_old"),
                 self.rcm_old.as_ref().map(|rcm_old| rcm_old.inner()),
-            )?;
+            )?
+            .declare(layouter, "rcm_old")?;
 
             // g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi)
             let derived_cm_old = gadget::note_commit(
@@ -786,6 +825,7 @@ impl Circuit {
                 layouter.namespace(|| "witness g_d_new_star"),
                 g_d_new,
             )?
+            .declare(layouter, "g_d_new")?
         };
 
         // Witness pk_d_new, used in the new note commitment integrity check below and,
@@ -797,6 +837,7 @@ impl Circuit {
                 layouter.namespace(|| "witness pk_d_new"),
                 pk_d_new,
             )?
+            .declare(layouter, "pk_d_new")?
         };
 
         // New note commitment integrity (https://p.z.cash/ZKS:action-cmx-new-integrity?partial).
@@ -810,12 +851,14 @@ impl Circuit {
                 config.advices[0],
                 self.psi_new,
             )?;
+            layouter.declare_value(|| "psi_new", || [psi_new.cell()])?;
 
             let rcm_new = ScalarFixed::new(
                 ecc_chip,
                 layouter.namespace(|| "rcm_new"),
                 self.rcm_new.as_ref().map(|rcm_new| rcm_new.inner()),
-            )?;
+            )?
+            .declare(layouter, "rcm_new")?;
 
             // g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi)
             let cm_new = gadget::note_commit(
@@ -831,7 +874,8 @@ impl Circuit {
                 rho_new,
                 psi_new,
                 rcm_new,
-            )?;
+            )?
+            .declare_intermediate(layouter, "cm_new")?;
 
             let cmx = cm_new.extract_p();
 
@@ -1070,6 +1114,11 @@ impl plonk::Circuit<pallas::Base> for Circuit {
 
         if self.circuit_version.supports_cross_address_restriction() {
             Self::synthesize_cross_address_checks(&config, &mut layouter, &addrs)?;
+            layouter.declare_instance(
+                || "disable_cross_address",
+                config.primary,
+                DISABLE_CROSS_ADDRESS,
+            )?;
         }
 
         Ok(())
