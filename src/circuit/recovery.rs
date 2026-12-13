@@ -138,12 +138,11 @@ mod membership;
 mod note;
 mod payment;
 mod prf_expand;
-#[cfg(test)]
 mod proof;
-#[cfg(test)]
 mod testing;
 mod tree;
 
+pub use testing::RecoveryBenchmarkFixture;
 #[cfg(test)]
 mod tests;
 

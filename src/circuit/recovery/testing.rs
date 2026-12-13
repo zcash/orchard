@@ -1,5 +1,8 @@
 //! Deterministic recovery witnesses for circuit tests and benchmarks.
 
+use alloc::{string::String, vec::Vec};
+use core::fmt;
+
 use crate::{
     builder::testing::arb_spendable_note,
     keys::{FullViewingKey, Scope},
@@ -8,15 +11,17 @@ use crate::{
     Note, NoteVersion,
 };
 use group::Curve;
-use halo2_proofs::circuit::Value;
+use halo2_proofs::{circuit::Value, plonk::hinoki::HinokiProof};
 use proptest::{
     strategy::{Strategy, ValueTree},
     test_runner::TestRunner,
 };
 
 use super::{
+    proof::RecoveryKey,
     tree::{LegacyLeaf, RecoveryPath, RecoveryTree, DEPTH},
-    InputNote, Instance, IronwoodJoinSplit, OutputNote, FIELD_BYTES, NOTES, SIGHASH_BYTES,
+    Fp, InputNote, Instance, IronwoodJoinSplit, OutputNote, FIELD_BYTES, INSTANCE_COLUMNS, NOTES,
+    SIGHASH_BYTES,
 };
 
 /// Nonzero input values under the external and internal address scopes.
@@ -139,4 +144,78 @@ pub(super) fn fixture_with_output_rho(
         outputs: output_notes,
     };
     (circuit, instance)
+}
+
+/// The two-input, two-output recovery witness and its compiled key: the same
+/// key, profile and proof as the pinned Recovery proof.
+pub struct RecoveryBenchmarkFixture {
+    circuit: IronwoodJoinSplit<true>,
+    key: RecoveryKey,
+    instances: [Vec<Fp>; INSTANCE_COLUMNS],
+}
+
+impl fmt::Debug for RecoveryBenchmarkFixture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecoveryBenchmarkFixture")
+            .finish_non_exhaustive()
+    }
+}
+
+impl RecoveryBenchmarkFixture {
+    /// Prepare the compiled key for the Recovery benchmark.
+    pub fn build() -> Self {
+        let (circuit, instance) = join_split_fixture();
+        let circuit = circuit.with_blake2b::<true>();
+        let key = RecoveryKey::from_circuit(&circuit).expect("compile Recovery for Hinoki");
+        Self {
+            circuit,
+            key,
+            instances: instance
+                .to_halo2_instance()
+                .try_into()
+                .expect("recovery instance columns"),
+        }
+    }
+
+    /// Arithmetic opening columns and total columns in the commitment grid.
+    pub fn opening_columns(&self) -> (usize, usize) {
+        self.key.opening_columns()
+    }
+
+    /// Size of the masked BEEP commitment domain in packed words.
+    pub fn packed_words(&self) -> usize {
+        self.key.packed_words()
+    }
+
+    /// Synthesize the witness and generate a proof using the prepared key.
+    pub fn prove(&self) -> Result<HinokiProof, String> {
+        self.key
+            .prove_instances(&self.circuit, &self.instances.each_ref().map(Vec::as_slice))
+    }
+
+    /// Decode a proof and verify it against the public inputs and BLAKE3 anchor.
+    pub fn decode_and_verify(&self, bytes: &[u8]) -> bool {
+        self.key
+            .decode_proof(&self.instances, bytes)
+            .is_some_and(|proof| self.key.verify_instances(&self.instances, &proof))
+    }
+}
+
+#[test]
+fn recovery_binds_public_inputs() {
+    use ff::Field;
+
+    let fixture = RecoveryBenchmarkFixture::build();
+    let (arithmetic, total) = fixture.opening_columns();
+    assert!(arithmetic < total);
+    let bytes = fixture.prove().unwrap().to_bytes();
+    assert!(fixture.decode_and_verify(&bytes));
+    let key = &fixture.key;
+    let proof = key.decode_proof(&fixture.instances, &bytes).unwrap();
+    for column in 0..INSTANCE_COLUMNS {
+        let mut changed = fixture.instances.clone();
+        changed[column][0] += Fp::ONE;
+        assert!(!key.verify_instances(&changed, &proof));
+    }
+    assert!(!fixture.decode_and_verify(&bytes[..bytes.len() - 1]));
 }

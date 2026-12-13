@@ -1420,6 +1420,10 @@ mod layout_dump;
 #[cfg(feature = "recovery-circuit")]
 mod recovery;
 
+/// A checked fixture for benchmarking the experimental Ironwood recovery prover.
+#[cfg(feature = "recovery-circuit")]
+pub use recovery::RecoveryBenchmarkFixture;
+
 #[cfg(test)]
 mod benchmark;
 

@@ -135,6 +135,14 @@ impl RecoveryKey {
     pub(super) fn key_digest(&self) -> [u8; 32] {
         self.key.key_digest()
     }
+
+    pub(super) fn opening_columns(&self) -> (usize, usize) {
+        self.key.opening_columns()
+    }
+
+    pub(super) fn packed_words(&self) -> usize {
+        self.key.packed_words()
+    }
 }
 
 fn instance_refs(instances: &[Vec<Fp>]) -> Vec<&[Fp]> {
