@@ -124,7 +124,12 @@ mod membership;
 mod note;
 mod payment;
 mod prf_expand;
+#[cfg(test)]
+mod testing;
 mod tree;
+
+#[cfg(test)]
+mod tests;
 
 type Cell = AssignedCell<Fp, Fp>;
 
