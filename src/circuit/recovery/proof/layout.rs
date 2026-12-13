@@ -13,7 +13,8 @@ use halo2_proofs::plonk::{
 };
 
 use super::super::{
-    payment::LEAF_REGION, Config, IronwoodJoinSplit, NOTES, ROOT_LIMBS, ROOT_REGION, ROW_LOG,
+    payment::LEAF_REGION, Config, IronwoodJoinSplit, NOTES, PRF_EXPAND_PERSONALIZATION, ROOT_LIMBS,
+    ROOT_REGION, ROW_LOG,
 };
 use super::preimages;
 
@@ -83,6 +84,12 @@ impl Layout {
                 }
                 if hashes
                     .iter()
+                    .any(|hash| hash.personalization() != PRF_EXPAND_PERSONALIZATION)
+                {
+                    return Err("unexpected recovery PRFexpand personalization".into());
+                }
+                if hashes
+                    .iter()
                     .map(CapturedHash::message_bytes)
                     .ne(preimages::lengths())
                 {
@@ -92,6 +99,7 @@ impl Layout {
                 }
                 hashes
             }
+            None if BINARY_BLAKE2B => return Err("missing recovery BLAKE2b capture".into()),
             None => Vec::new(),
         };
         Ok(Self {

@@ -165,7 +165,7 @@ impl fmt::Debug for RecoveryBenchmarkFixture {
 impl RecoveryBenchmarkFixture {
     /// Prepare the compiled key for the Recovery benchmark.
     pub fn build() -> Self {
-        Self::build_with_key(RecoveryKey::from_circuit::<true>)
+        Self::build_with_key(RecoveryKey::from_circuit)
     }
 
     fn build_with_key(
@@ -242,7 +242,7 @@ fn recovery_binds_the_opening_profile() {
         ..PROFILE
     };
     let other = RecoveryBenchmarkFixture::build_with_key(|circuit| {
-        RecoveryKey::compile(circuit, unslacked)
+        RecoveryKey::compile_for_test(circuit, unslacked)
     });
     let pinned = RecoveryBenchmarkFixture::build();
     assert_eq!(other.packed_words(), pinned.packed_words());

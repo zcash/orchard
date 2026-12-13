@@ -3,8 +3,7 @@
 use alloc::{string::String, vec, vec::Vec};
 
 use halo2_proofs::plonk::hinoki::{
-    BinaryCircuit, BinaryCircuitBuilder, HinokiKey, HinokiProof, InstanceShape, InstanceValue,
-    OpeningProfile,
+    BinaryCircuitBuilder, HinokiKey, HinokiProof, InstanceShape, InstanceValue, OpeningProfile,
 };
 
 use super::{
@@ -20,6 +19,9 @@ mod preimages;
 
 /// Preserve the domain of the original signed recovery transcript.
 const TRANSCRIPT_DOMAIN: &[u8] = b"zcash/ironwood-bitz-signed-recovery/native-pallas/v1";
+/// Pin the compiled relation, including the addresses and order of all binary bindings.
+const CIRCUIT_DIGEST: &[u8] =
+    include_bytes!("../../circuit_data/circuit_description_ironwood_recovery");
 /// The net value leaving the pool uses the complete signed i64 range.
 const BALANCE_BITS: u8 = i64::BITS as u8;
 
@@ -49,20 +51,44 @@ pub(super) struct RecoveryKey {
 }
 
 impl RecoveryKey {
-    /// Discover the statically synthesized boundaries and compile the complete relation.
-    pub(super) fn from_circuit<const BINARY_BLAKE2B: bool>(
-        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
-    ) -> Result<Self, String> {
-        Self::compile(circuit, PROFILE)
+    /// Only the layout with both membership and PRFexpand in the binary circuit
+    /// has a pinned Recovery key.
+    pub(super) fn from_circuit(circuit: &IronwoodJoinSplit<true>) -> Result<Self, String> {
+        Self::from_layout(circuit, layout::Layout::from_circuit(circuit)?)
     }
 
-    /// Compile the relation under `profile`. Only a test of the profile binding
-    /// passes anything but [`PROFILE`].
-    pub(super) fn compile<const BINARY_BLAKE2B: bool>(
-        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
+    fn from_layout(
+        circuit: &IronwoodJoinSplit<true>,
+        layout: layout::Layout,
+    ) -> Result<Self, String> {
+        let key = Self::compile_layout(circuit, layout, PROFILE)?;
+        if key.circuit_digest() != CIRCUIT_DIGEST {
+            return Err("compiled Recovery relation differs from the pinned digest".into());
+        }
+        Ok(key)
+    }
+
+    /// Only the fixture generator and the opening-profile test use an unpinned key.
+    #[cfg(test)]
+    pub(super) fn compile_for_test(
+        circuit: &IronwoodJoinSplit<true>,
         profile: OpeningProfile<'_>,
     ) -> Result<Self, String> {
-        let (binary, recipe) = compile_binary(circuit)?;
+        Self::compile_layout(circuit, layout::Layout::from_circuit(circuit)?, profile)
+    }
+
+    fn compile_layout(
+        circuit: &IronwoodJoinSplit<true>,
+        layout: layout::Layout,
+        profile: OpeningProfile<'_>,
+    ) -> Result<Self, String> {
+        let (binary, recipe) = binary::compile(
+            BinaryCircuitBuilder::new().with_constant_folding(),
+            layout.leaves,
+            layout.roots,
+            &layout.hashes,
+            RECOVERY_HASH_WORD_BUDGETS,
+        )?;
         let key = HinokiKey::from_circuit_with_separated_binary(
             ROW_LOG,
             circuit,
@@ -121,19 +147,6 @@ impl RecoveryKey {
     pub(super) fn key(&self) -> &HinokiKey {
         &self.key
     }
-}
-
-fn compile_binary<const BINARY_BLAKE2B: bool>(
-    circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
-) -> Result<(BinaryCircuit, binary::Recipe), String> {
-    let layout = layout::Layout::from_circuit(circuit)?;
-    Ok(binary::compile(
-        BinaryCircuitBuilder::new().with_constant_folding(),
-        layout.leaves,
-        layout.roots,
-        &layout.hashes,
-        RECOVERY_HASH_WORD_BUDGETS,
-    )?)
 }
 
 fn witness_inputs<const BINARY_BLAKE2B: bool>(
@@ -196,7 +209,53 @@ mod tests {
     use super::*;
     use crate::{circuit::recovery::testing::join_split_fixture, value::NoteValue};
     use ff::Field;
-    use halo2_proofs::plonk::Circuit;
+    use halo2_proofs::plonk::{hinoki::BinaryCircuit, Circuit};
+
+    #[test]
+    fn rejects_repeated_membership_cells() {
+        let circuit = join_split_fixture()
+            .0
+            .with_blake2b::<true>()
+            .without_witnesses();
+        let layout = layout::Layout::from_circuit(&circuit).unwrap();
+        let rejects = |leaves, roots| {
+            let result = binary::compile(
+                BinaryCircuitBuilder::new().with_constant_folding(),
+                leaves,
+                roots,
+                &layout.hashes,
+                RECOVERY_HASH_WORD_BUDGETS,
+            );
+            assert_eq!(result.unwrap_err(), "repeated recovery leaf or root cell");
+        };
+        for (omitted, repeated) in [(0, 1), (1, 0)] {
+            let mut leaves = layout.leaves;
+            let mut roots = layout.roots;
+            leaves[omitted] = leaves[repeated];
+            roots[omitted] = roots[repeated];
+            rejects(leaves, layout.roots);
+            rejects(layout.leaves, roots);
+            rejects(leaves, roots);
+        }
+        // A single repeated coordinate is enough to omit part of a leaf.
+        let mut leaves = layout.leaves;
+        leaves[0][0] = leaves[1][0];
+        rejects(leaves, layout.roots);
+    }
+
+    #[test]
+    fn rejects_crossed_membership_paths_even_with_distinct_cells() {
+        let circuit = join_split_fixture()
+            .0
+            .with_blake2b::<true>()
+            .without_witnesses();
+        let mut layout = layout::Layout::from_circuit(&circuit).unwrap();
+        layout.roots.swap(0, 1);
+        assert_eq!(
+            RecoveryKey::from_layout(&circuit, layout).unwrap_err(),
+            "compiled Recovery relation differs from the pinned digest"
+        );
+    }
 
     #[test]
     fn rejects_a_key_that_omits_a_delegated_hash() {

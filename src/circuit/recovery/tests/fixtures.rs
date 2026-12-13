@@ -11,8 +11,9 @@ use halo2_proofs::{
 };
 
 use super::super::{
-    proof::RecoveryKey, Fp, BALANCE_COLUMN, BALANCE_ROW, COMMITMENT_ROW, FIELD_BYTES,
-    NULLIFIER_ROW, PRIMARY_COLUMN, ROOT_ROW, ROW_LOG, SIGHASH_COLUMN,
+    proof::{RecoveryKey, PROFILE},
+    Fp, BALANCE_COLUMN, BALANCE_ROW, COMMITMENT_ROW, FIELD_BYTES, NULLIFIER_ROW, PRIMARY_COLUMN,
+    ROOT_ROW, ROW_LOG, SIGHASH_COLUMN,
 };
 use super::join_split_fixture;
 
@@ -33,8 +34,8 @@ fn stored_join_split_proof_verifies() {
     let instances = instance.to_halo2_instance();
     let anchor = instance.anchor.root;
     let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
-    let key = RecoveryKey::from_circuit(&circuit).unwrap();
     if std::env::var_os("ORCHARD_CIRCUIT_TEST_GENERATE_NEW_PROOF").is_some() {
+        let key = RecoveryKey::compile_for_test(&circuit, PROFILE).unwrap();
         fixture.assert_satisfied();
         let start = Instant::now();
         let proof = key.prove(&circuit, &instance).unwrap();
@@ -56,6 +57,7 @@ fn stored_join_split_proof_verifies() {
         return;
     }
     drop(fixture);
+    let key = RecoveryKey::from_circuit(&circuit).unwrap();
     assert_eq!(
         key.circuit_digest().as_slice(),
         include_bytes!("../../../circuit_data/circuit_description_ironwood_recovery"),

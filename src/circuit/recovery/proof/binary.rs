@@ -4,7 +4,7 @@
 //! that Halo 2's BLAKE2b gadget captured, which bind themselves. Witness values are
 //! supplied separately, in input-allocation order, through `Recipe`.
 
-use alloc::vec::Vec;
+use alloc::{collections::BTreeSet, vec::Vec};
 use core::array;
 
 use ff::PrimeField;
@@ -53,6 +53,17 @@ pub(super) fn compile(
     hashes: &[CapturedHash],
     hash_word_budgets: [usize; 2],
 ) -> Result<(BinaryCircuit, Recipe), &'static str> {
+    // Each path must bind its own leaf and root cells. The two notes can
+    // have equal values, so check physical addresses before allocating wires.
+    let mut cells = BTreeSet::new();
+    if leaves
+        .iter()
+        .flatten()
+        .chain(roots.iter().flatten())
+        .any(|&cell| !cells.insert(cell))
+    {
+        return Err("repeated recovery leaf or root cell");
+    }
     let [membership_budget, prf_budget] = hash_word_budgets;
     let mut builder = Builder {
         circuit: circuit.with_word_additions(0, membership_budget),
