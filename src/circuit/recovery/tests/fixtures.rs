@@ -5,10 +5,7 @@ use std::{fs, println, time::Instant};
 
 use crate::constants::L_VALUE;
 use ff::{Field, PrimeField};
-use halo2_proofs::{
-    dev::MockProver,
-    plonk::{hinoki::HinokiProof, Circuit},
-};
+use halo2_proofs::{dev::MockProver, plonk::Circuit};
 
 use super::super::{
     proof::{RecoveryKey, PROFILE},
@@ -19,13 +16,6 @@ use super::join_split_fixture;
 
 const DESCRIPTION_PATH: &str = "src/circuit_data/circuit_description_ironwood_recovery";
 const PROOF_PATH: &str = "src/circuit_data/circuit_proof_test_case_ironwood_recovery.bin";
-
-fn read_proof(key: &RecoveryKey, instances: &[Vec<Fp>], bytes: &[u8]) -> Option<HinokiProof> {
-    if !key.accepts_instance(instances) {
-        return None;
-    }
-    HinokiProof::from_bytes(key.key(), bytes)
-}
 
 #[test]
 fn stored_join_split_proof_verifies() {
@@ -81,16 +71,18 @@ fn stored_join_split_proof_verifies() {
         .map(|column| fields.by_ref().take(column.len()).collect())
         .collect();
     assert_eq!(canonical, instances, "pinned public inputs changed");
-    let proof = read_proof(&key, &canonical, encoded_proof).unwrap();
+    let proof = key.decode_proof(&canonical, encoded_proof).unwrap();
     assert_eq!(proof.to_bytes(), encoded_proof);
     assert!(key.verify_instances(&canonical, &proof));
     let mut wrong_anchor = instance;
     wrong_anchor.anchor.root[0] ^= 1;
     assert!(!key.verify(&wrong_anchor, &proof));
-    assert!(read_proof(&key, &canonical, &encoded_proof[..encoded_proof.len() - 1]).is_none());
+    assert!(key
+        .decode_proof(&canonical, &encoded_proof[..encoded_proof.len() - 1])
+        .is_none());
     let mut padded = encoded_proof.to_vec();
     padded.push(0);
-    assert!(read_proof(&key, &canonical, &padded).is_none());
+    assert!(key.decode_proof(&canonical, &padded).is_none());
 
     for (column, row) in [
         (PRIMARY_COLUMN, ROOT_ROW),
@@ -113,6 +105,8 @@ fn stored_join_split_proof_verifies() {
 
     let mut missing_sighash = canonical.clone();
     missing_sighash[SIGHASH_COLUMN].clear();
+    let mut short_primary = canonical.clone();
+    short_primary[PRIMARY_COLUMN].truncate(NULLIFIER_ROW + 1);
     let mut missing_balance = canonical.clone();
     missing_balance[BALANCE_COLUMN].clear();
     let mut split_balance = canonical.clone();
@@ -120,12 +114,14 @@ fn stored_join_split_proof_verifies() {
     let mut oversized_sighash = canonical.clone();
     oversized_sighash[SIGHASH_COLUMN][0] = Fp::from_u128(u128::MAX) + Fp::ONE;
     for malformed in [
+        vec![],
+        short_primary,
         missing_sighash,
         missing_balance,
         split_balance,
         oversized_sighash,
     ] {
-        assert!(read_proof(&key, &malformed, encoded_proof).is_none());
+        assert!(key.decode_proof(&malformed, encoded_proof).is_none());
         assert!(!key.verify_instances(&malformed, &proof));
     }
 
@@ -149,7 +145,7 @@ fn stored_join_split_proof_verifies() {
         let mut malformed = canonical.clone();
         malformed[BALANCE_COLUMN][BALANCE_ROW] = balance;
         assert!(!key.accepts_instance(&malformed));
-        assert!(read_proof(&key, &malformed, encoded_proof).is_none());
+        assert!(key.decode_proof(&malformed, encoded_proof).is_none());
         assert!(!key.verify_instances(&malformed, &proof));
     }
 }

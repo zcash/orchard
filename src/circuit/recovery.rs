@@ -61,11 +61,12 @@
 //! - It covers the keys that derive `rivk` from `sk`. The `qsk` branch of ZIP 2005 is
 //!   not constrained.
 //! - ZIP 2005 leaves the hash of the rehashed tree open. This model uses BLAKE3.
-//! - No constraint reads `SigHash`. The proof binds it through the transcript alone.
-//! - Nothing relates the two inputs beyond the keys that they share, so both may be
-//!   the same note. The statement leaves that to consensus, as Sprout's JoinSplit
-//!   does: a nullifier must not repeat within a transaction. The same rule keeps the
-//!   `rho` of the two outputs distinct.
+//! - The proof binds `SigHash` through the transcript. A transaction validator
+//!   must supply the expected digest and check that the anchor is accepted.
+//! - The circuit permits the same note in both slots. `RecoveryKey` rejects
+//!   equal public nullifiers before proving, decoding or verifying, which also
+//!   keeps the two output `rho` values distinct. A transaction validator must
+//!   check for repeats across the entire transaction and against spent nullifiers.
 //!
 //! The pinned proof uses Hinoki, enabled by `halo2_proofs/unstable-hinoki`.
 //! Every proof, in the tests and in the benchmark, uses one profile: compact

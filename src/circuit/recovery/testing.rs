@@ -188,12 +188,12 @@ impl RecoveryBenchmarkFixture {
 
     /// Arithmetic opening columns and total columns in the commitment grid.
     pub fn opening_columns(&self) -> (usize, usize) {
-        self.key.key().opening_columns()
+        self.key.opening_columns()
     }
 
     /// Size of the masked BEEP commitment domain in packed words.
     pub fn packed_words(&self) -> usize {
-        self.key.key().packed_words()
+        self.key.packed_words()
     }
 
     /// Synthesize the witness and generate a proof using the prepared key.
@@ -207,9 +207,9 @@ impl RecoveryBenchmarkFixture {
 
     /// Decode a proof and verify it against the public inputs and BLAKE3 anchor.
     pub fn decode_and_verify(&self, bytes: &[u8]) -> bool {
-        let key = self.key.key();
-        HinokiProof::from_bytes(key, bytes)
-            .is_some_and(|proof| key.verify(&self.instances.each_ref().map(Vec::as_slice), &proof))
+        self.key
+            .decode_proof(&self.instances, bytes)
+            .is_some_and(|proof| self.key.verify_instances(&self.instances, &proof))
     }
 }
 
@@ -222,12 +222,12 @@ fn recovery_binds_public_inputs() {
     assert!(arithmetic < total);
     let bytes = fixture.prove().unwrap().to_bytes();
     assert!(fixture.decode_and_verify(&bytes));
-    let key = fixture.key.key();
-    let proof = HinokiProof::from_bytes(key, &bytes).unwrap();
+    let key = &fixture.key;
+    let proof = key.decode_proof(&fixture.instances, &bytes).unwrap();
     for column in 0..INSTANCE_COLUMNS {
         let mut changed = fixture.instances.clone();
         changed[column][0] += Fp::ONE;
-        assert!(!key.verify(&changed.each_ref().map(Vec::as_slice), &proof));
+        assert!(!key.verify_instances(&changed, &proof));
     }
     assert!(!fixture.decode_and_verify(&bytes[..bytes.len() - 1]));
 }
