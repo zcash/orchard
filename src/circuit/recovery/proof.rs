@@ -3,8 +3,8 @@
 use alloc::{string::String, vec, vec::Vec};
 
 use halo2_proofs::plonk::bitz::{
-    BinaryCircuit, BinaryCircuitBuilder, Fp64Key, Fp64Proof, InstanceShape, InstanceValue, Key,
-    OpeningProfile, Proof,
+    BinaryCircuit, BinaryCircuitBuilder, Fp64Key, Fp64Proof, InstanceShape, InstanceValue,
+    OpeningProfile,
 };
 
 use super::{
@@ -28,19 +28,23 @@ const BALANCE_BITS: u8 = i64::BITS as u8;
 /// in the 2^22-bit commitment domain.
 const RECOVERY_HASH_WORD_BUDGETS: [usize; 2] = [3_900, 1_400];
 
-/// BEEP parameters for the pinned Recovery proof.
+/// BEEP parameters for every Recovery proof: compact masking for zero knowledge,
+/// with Johnson slacks that sample 37 and 28 codeword rows.
 pub(super) const PROFILE: OpeningProfile<'static> = OpeningProfile {
-    ladder: "beep:6-7",
+    ladder: "beep-mask-pallas-compact:6-8~14-10",
     recursive_k: 3,
-    query_grinding: 16,
-    row_log: Some(17),
+    query_grinding: 18,
+    row_log: Some(16),
     final_log: 0,
 };
 
 /// The compiled Orchard recovery relation, including every delegated hash.
+///
+/// The hash columns sit outside the arithmetic opening, and the masked fp64
+/// bridge checks their bindings as bit equalities in the binary opening.
 #[derive(Debug)]
 pub(super) struct RecoveryKey {
-    key: Key,
+    key: Fp64Key,
     recipe: binary::Recipe,
 }
 
@@ -49,29 +53,17 @@ impl RecoveryKey {
     pub(super) fn from_circuit<const BINARY_BLAKE2B: bool>(
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
     ) -> Result<Self, String> {
-        Self::compile(circuit, PROFILE, false)
+        Self::compile(circuit, PROFILE)
     }
 
-    /// Compile the reduced Recovery relation with word-level hash additions.
-    pub(super) fn from_circuit_with_reduced_witness<const BINARY_BLAKE2B: bool>(
+    /// Compile the relation under `profile`. Only a test of the profile binding
+    /// passes anything but [`PROFILE`].
+    pub(super) fn compile<const BINARY_BLAKE2B: bool>(
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
         profile: OpeningProfile<'_>,
     ) -> Result<Self, String> {
-        Self::compile(circuit, profile, true)
-    }
-
-    fn compile<const BINARY_BLAKE2B: bool>(
-        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
-        profile: OpeningProfile<'_>,
-        reduce_witness: bool,
-    ) -> Result<Self, String> {
-        let (binary, recipe) = compile_binary(circuit, reduce_witness)?;
-        let compile_key = if reduce_witness {
-            Key::from_circuit_with_linear_advice_elimination
-        } else {
-            Key::from_circuit_with_binary
-        };
-        let key = compile_key(
+        let (binary, recipe) = compile_binary(circuit)?;
+        let key = Fp64Key::from_circuit_with_separated_binary(
             ROW_LOG,
             circuit,
             TRANSCRIPT_DOMAIN,
@@ -87,7 +79,7 @@ impl RecoveryKey {
         &self,
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
         instance: &Instance,
-    ) -> Result<Proof, String> {
+    ) -> Result<Fp64Proof, String> {
         let instances = instance.to_halo2_instance();
         let paths = paths(circuit)?;
         self.prove_with_paths(circuit, &instance_refs(&instances), &paths)
@@ -99,27 +91,19 @@ impl RecoveryKey {
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
         instances: &[&[Fp]],
         paths: &[RecoveryPath; NOTES],
-    ) -> Result<Proof, String> {
+    ) -> Result<Fp64Proof, String> {
         let inputs = witness_inputs(&self.recipe, circuit, paths)?;
         self.key
             .prove_circuit_with_binary(circuit, instances, &inputs)
     }
 
-    pub(super) fn into_fp64(self) -> Result<Fp64RecoveryKey, String> {
-        let key = Fp64Key::from_hinoki(self.key).map_err(String::from)?;
-        Ok(Fp64RecoveryKey {
-            key,
-            recipe: self.recipe,
-        })
-    }
-
     /// Verify all public inputs, including the anchor encoded in the primary column.
-    pub(super) fn verify(&self, instance: &Instance, proof: &Proof) -> bool {
+    pub(super) fn verify(&self, instance: &Instance, proof: &Fp64Proof) -> bool {
         self.verify_instances(&instance.to_halo2_instance(), proof)
     }
 
     /// Check a wire statement as well, including malformed-column rejection tests.
-    pub(super) fn verify_instances(&self, instances: &[Vec<Fp>], proof: &Proof) -> bool {
+    pub(super) fn verify_instances(&self, instances: &[Vec<Fp>], proof: &Fp64Proof) -> bool {
         self.key.verify(&instance_refs(instances), proof)
     }
 
@@ -134,62 +118,21 @@ impl RecoveryKey {
     }
 
     /// The proof codec needs the same key that will verify the decoded proof.
-    pub(super) fn key(&self) -> &Key {
+    pub(super) fn key(&self) -> &Fp64Key {
         &self.key
-    }
-}
-
-pub(super) struct Fp64RecoveryKey {
-    pub(super) key: Fp64Key,
-    recipe: binary::Recipe,
-}
-
-impl Fp64RecoveryKey {
-    pub(super) fn compile_separated<const BINARY_BLAKE2B: bool>(
-        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
-        profile: OpeningProfile<'_>,
-    ) -> Result<Self, String> {
-        let (binary, recipe) = compile_binary(circuit, true)?;
-        let key = Fp64Key::from_circuit_with_separated_binary(
-            ROW_LOG,
-            circuit,
-            TRANSCRIPT_DOMAIN,
-            Some(instance_shape()),
-            binary,
-            profile,
-        )?;
-        Ok(Self { key, recipe })
-    }
-
-    pub(super) fn prove_with_paths<const BINARY_BLAKE2B: bool>(
-        &self,
-        circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
-        instances: &[&[Fp]],
-        paths: &[RecoveryPath; NOTES],
-    ) -> Result<Fp64Proof, String> {
-        let inputs = witness_inputs(&self.recipe, circuit, paths)?;
-        self.key
-            .prove_circuit_with_binary(circuit, instances, &inputs)
     }
 }
 
 fn compile_binary<const BINARY_BLAKE2B: bool>(
     circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
-    reduce_witness: bool,
 ) -> Result<(BinaryCircuit, binary::Recipe), String> {
     let layout = layout::Layout::from_circuit(circuit)?;
-    let builder = BinaryCircuitBuilder::new();
-    let (builder, hash_word_budgets) = if reduce_witness {
-        (builder.with_constant_folding(), RECOVERY_HASH_WORD_BUDGETS)
-    } else {
-        (builder, [0; 2])
-    };
     Ok(binary::compile(
-        builder,
+        BinaryCircuitBuilder::new().with_constant_folding(),
         layout.leaves,
         layout.roots,
         &layout.hashes,
-        hash_word_budgets,
+        RECOVERY_HASH_WORD_BUDGETS,
     )?)
 }
 
@@ -253,35 +196,38 @@ mod tests {
     use super::*;
     use crate::circuit::recovery::testing::join_split_fixture;
     use ff::Field;
-    use halo2_proofs::plonk::Circuit;
+    use halo2_proofs::plonk::{bitz::Key, Circuit};
 
     #[test]
     fn rejects_a_key_that_omits_a_delegated_hash() {
         let (circuit, _) = join_split_fixture();
         let circuit = circuit.with_blake2b::<true>();
         let layout = layout::Layout::from_circuit(&circuit).unwrap();
-        // Halo 2 requires a binding for every captured cell, so that no key leaves
-        // a digest for the prover to choose.
-        for omitted in [0, layout.hashes.len() - 1] {
-            let mut hashes = layout.hashes.clone();
-            hashes.remove(omitted);
+        let compile = |hashes: &[_]| {
             let (binary, _) = binary::compile(
-                BinaryCircuitBuilder::new(),
+                BinaryCircuitBuilder::new().with_constant_folding(),
                 layout.leaves,
                 layout.roots,
-                &hashes,
-                [0; 2],
+                hashes,
+                RECOVERY_HASH_WORD_BUDGETS,
             )
             .unwrap();
-            let key = Key::from_circuit_with_binary(
+            Fp64Key::from_circuit_with_separated_binary(
                 ROW_LOG,
                 &circuit,
                 TRANSCRIPT_DOMAIN,
                 Some(instance_shape()),
                 binary,
                 PROFILE,
-            );
-            assert!(key.is_err(), "without hash {omitted}");
+            )
+        };
+        assert!(compile(&layout.hashes).is_ok());
+        // Halo 2 requires a binding for every captured cell, so that no key leaves
+        // a digest for the prover to choose.
+        for omitted in [0, layout.hashes.len() - 1] {
+            let mut hashes = layout.hashes.clone();
+            hashes.remove(omitted);
+            assert!(compile(&hashes).is_err(), "without hash {omitted}");
         }
         assert!(Key::from_circuit(ROW_LOG, &circuit, TRANSCRIPT_DOMAIN, PROFILE).is_err());
     }

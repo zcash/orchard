@@ -11,17 +11,14 @@ use crate::{
     Note, NoteVersion,
 };
 use group::Curve;
-use halo2_proofs::{
-    circuit::Value,
-    plonk::bitz::{Fp64Proof, OpeningProfile, Proof},
-};
+use halo2_proofs::{circuit::Value, plonk::bitz::Fp64Proof};
 use proptest::{
     strategy::{Strategy, ValueTree},
     test_runner::TestRunner,
 };
 
 use super::{
-    proof::{paths, Fp64RecoveryKey, RecoveryKey},
+    proof::{paths, RecoveryKey},
     tree::{LegacyLeaf, RecoveryPath, RecoveryTree, DEPTH},
     Fp, InputNote, Instance, IronwoodJoinSplit, OutputNote, FIELD_BYTES, INSTANCE_COLUMNS, NOTES,
     SIGHASH_BYTES,
@@ -149,22 +146,8 @@ pub(super) fn fixture_with_output_rho(
     (circuit, instance)
 }
 
-/// Compact masking with the published Recovery benchmark geometry.
-const BENCHMARK_PROFILE: OpeningProfile<'static> = OpeningProfile {
-    ladder: "beep-mask-pallas-compact:6-8",
-    recursive_k: 3,
-    query_grinding: 18,
-    row_log: Some(16),
-    final_log: 0,
-};
-
-/// Use 37 and 28 sampled rows for the separated binary witness benchmark.
-const SEPARATED_BENCHMARK_PROFILE: OpeningProfile<'static> = OpeningProfile {
-    ladder: "beep-mask-pallas-compact:6-8~14-10",
-    ..BENCHMARK_PROFILE
-};
-
-/// The two-input, two-output recovery witness and its compiled Hinoki key.
+/// The two-input, two-output recovery witness and its compiled key: the same
+/// key, profile and proof as the pinned Recovery proof.
 pub struct RecoveryBenchmarkFixture {
     circuit: IronwoodJoinSplit<true>,
     key: RecoveryKey,
@@ -180,81 +163,17 @@ impl fmt::Debug for RecoveryBenchmarkFixture {
 }
 
 impl RecoveryBenchmarkFixture {
-    /// Prepare the compiled key for the compact Recovery benchmark.
+    /// Prepare the compiled key for the Recovery benchmark.
     pub fn build() -> Self {
+        Self::build_with_key(RecoveryKey::from_circuit::<true>)
+    }
+
+    fn build_with_key(
+        compile: impl FnOnce(&IronwoodJoinSplit<true>) -> Result<RecoveryKey, String>,
+    ) -> Self {
         let (circuit, instance) = join_split_fixture();
         let circuit = circuit.with_blake2b::<true>();
-        let instances = instance.to_halo2_instance();
-        let key = RecoveryKey::from_circuit_with_reduced_witness(&circuit, BENCHMARK_PROFILE)
-            .expect("compile compact Recovery for Hinoki");
-        let paths = paths(&circuit).expect("membership witness");
-        Self {
-            circuit,
-            key,
-            instances: instances.try_into().expect("recovery instance columns"),
-            paths,
-        }
-    }
-
-    /// Use the compiled relation with the masked fp64 bridge.
-    pub fn into_fp64(self) -> Result<RecoveryFp64BenchmarkFixture, String> {
-        Ok(RecoveryFp64BenchmarkFixture {
-            circuit: self.circuit,
-            key: self.key.into_fp64()?,
-            instances: self.instances,
-            paths: self.paths,
-        })
-    }
-
-    #[doc(hidden)]
-    pub fn into_akita(self) -> Result<RecoveryFp64BenchmarkFixture, String> {
-        self.into_fp64()
-    }
-
-    /// Synthesize advice and generate a proof using the prepared key.
-    pub fn prove(&self) -> Result<Proof, String> {
-        self.key.prove_with_paths(
-            &self.circuit,
-            &self.instances.each_ref().map(Vec::as_slice),
-            &self.paths,
-        )
-    }
-
-    /// Decode a proof and verify it against the public inputs and BLAKE3 anchor.
-    pub fn decode_and_verify(&self, bytes: &[u8]) -> bool {
-        let key = self.key.key();
-        Proof::from_bytes(key, bytes)
-            .is_some_and(|proof| key.verify(&self.instances.each_ref().map(Vec::as_slice), &proof))
-    }
-}
-
-/// The same Recovery benchmark with the experimental masked fp64 bridge.
-pub struct RecoveryFp64BenchmarkFixture {
-    circuit: IronwoodJoinSplit<true>,
-    key: Fp64RecoveryKey,
-    instances: [Vec<Fp>; INSTANCE_COLUMNS],
-    paths: [RecoveryPath; NOTES],
-}
-
-impl fmt::Debug for RecoveryFp64BenchmarkFixture {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("RecoveryFp64BenchmarkFixture")
-            .finish_non_exhaustive()
-    }
-}
-
-impl RecoveryFp64BenchmarkFixture {
-    /// Compile the fixture with binary-only witness columns.
-    pub fn build_separated() -> Self {
-        Self::build_separated_with_profile(SEPARATED_BENCHMARK_PROFILE)
-    }
-
-    fn build_separated_with_profile(profile: OpeningProfile<'_>) -> Self {
-        let (circuit, instance) = join_split_fixture();
-        let circuit = circuit.with_blake2b::<true>();
-        let key = Fp64RecoveryKey::compile_separated(&circuit, profile)
-            .expect("compile Recovery with separate binary columns");
+        let key = compile(&circuit).expect("compile Recovery for Hinoki");
         let paths = paths(&circuit).expect("membership witness");
         Self {
             circuit,
@@ -269,15 +188,15 @@ impl RecoveryFp64BenchmarkFixture {
 
     /// Arithmetic opening columns and total columns in the commitment grid.
     pub fn opening_columns(&self) -> (usize, usize) {
-        self.key.key.opening_columns()
+        self.key.key().opening_columns()
     }
 
     /// Size of the masked BEEP commitment domain in packed words.
     pub fn packed_words(&self) -> usize {
-        self.key.key.packed_words()
+        self.key.key().packed_words()
     }
 
-    /// Synthesize the benchmark witness and generate a masked fp64 proof.
+    /// Synthesize the witness and generate a proof using the prepared key.
     pub fn prove(&self) -> Result<Fp64Proof, String> {
         self.key.prove_with_paths(
             &self.circuit,
@@ -286,34 +205,24 @@ impl RecoveryFp64BenchmarkFixture {
         )
     }
 
-    /// Decode the proof and bind it to the benchmark's public inputs.
+    /// Decode a proof and verify it against the public inputs and BLAKE3 anchor.
     pub fn decode_and_verify(&self, bytes: &[u8]) -> bool {
-        let key = &self.key.key;
+        let key = self.key.key();
         Fp64Proof::from_bytes(key, bytes)
             .is_some_and(|proof| key.verify(&self.instances.each_ref().map(Vec::as_slice), &proof))
     }
 }
 
 #[test]
-fn masked_fp64_recovery_binds_public_inputs() {
-    check_fp64_public_inputs(RecoveryBenchmarkFixture::build().into_fp64().unwrap());
-}
-
-#[test]
-fn separated_fp64_recovery_binds_public_inputs() {
-    let fixture = RecoveryFp64BenchmarkFixture::build_separated();
-    let (arithmetic, total) = fixture.opening_columns();
-    assert!(arithmetic < total);
-    check_fp64_public_inputs(fixture);
-}
-
-#[cfg(test)]
-fn check_fp64_public_inputs(fixture: RecoveryFp64BenchmarkFixture) {
+fn recovery_binds_public_inputs() {
     use ff::Field;
 
+    let fixture = RecoveryBenchmarkFixture::build();
+    let (arithmetic, total) = fixture.opening_columns();
+    assert!(arithmetic < total);
     let bytes = fixture.prove().unwrap().to_bytes();
     assert!(fixture.decode_and_verify(&bytes));
-    let key = &fixture.key.key;
+    let key = fixture.key.key();
     let proof = Fp64Proof::from_bytes(key, &bytes).unwrap();
     for column in 0..INSTANCE_COLUMNS {
         let mut changed = fixture.instances.clone();
@@ -324,33 +233,25 @@ fn check_fp64_public_inputs(fixture: RecoveryFp64BenchmarkFixture) {
 }
 
 #[test]
-fn separated_recovery_binds_the_opening_profile() {
-    let legacy = RecoveryFp64BenchmarkFixture::build_separated_with_profile(BENCHMARK_PROFILE);
-    let smaller = RecoveryFp64BenchmarkFixture::build_separated();
-    assert_eq!(legacy.packed_words(), smaller.packed_words());
-    let legacy_bytes = legacy.prove().unwrap().to_bytes();
-    let mut smaller_bytes = smaller.prove().unwrap().to_bytes();
-    assert!(legacy.decode_and_verify(&legacy_bytes));
-    assert!(smaller.decode_and_verify(&smaller_bytes));
-    assert!(!legacy.decode_and_verify(&smaller_bytes));
-    assert!(!smaller.decode_and_verify(&legacy_bytes));
-    *smaller_bytes.last_mut().unwrap() ^= 1;
-    assert!(!smaller.decode_and_verify(&smaller_bytes));
-}
+fn recovery_binds_the_opening_profile() {
+    use super::proof::PROFILE;
 
-#[test]
-fn compact_recovery_with_reduced_witness_binds_public_inputs() {
-    use ff::Field;
-
-    let fixture = RecoveryBenchmarkFixture::build();
-    let bytes = fixture.prove().unwrap().to_bytes();
-    assert!(fixture.decode_and_verify(&bytes));
-    let key = fixture.key.key();
-    let proof = Proof::from_bytes(key, &bytes).unwrap();
-    for column in 0..INSTANCE_COLUMNS {
-        let mut changed = fixture.instances.clone();
-        changed[column][0] += Fp::ONE;
-        assert!(!key.verify(&changed.each_ref().map(Vec::as_slice), &proof));
-    }
-    assert!(!fixture.decode_and_verify(&bytes[..bytes.len() - 1]));
+    // The same commitment geometry without the Johnson slacks, which samples more rows.
+    let unslacked = halo2_proofs::plonk::bitz::OpeningProfile {
+        ladder: "beep-mask-pallas-compact:6-8",
+        ..PROFILE
+    };
+    let other = RecoveryBenchmarkFixture::build_with_key(|circuit| {
+        RecoveryKey::compile(circuit, unslacked)
+    });
+    let pinned = RecoveryBenchmarkFixture::build();
+    assert_eq!(other.packed_words(), pinned.packed_words());
+    let other_bytes = other.prove().unwrap().to_bytes();
+    let mut pinned_bytes = pinned.prove().unwrap().to_bytes();
+    assert!(other.decode_and_verify(&other_bytes));
+    assert!(pinned.decode_and_verify(&pinned_bytes));
+    assert!(!other.decode_and_verify(&pinned_bytes));
+    assert!(!pinned.decode_and_verify(&other_bytes));
+    *pinned_bytes.last_mut().unwrap() ^= 1;
+    assert!(!pinned.decode_and_verify(&pinned_bytes));
 }

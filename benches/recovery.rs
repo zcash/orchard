@@ -3,7 +3,7 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-use orchard::circuit::{RecoveryBenchmarkFixture, RecoveryFp64BenchmarkFixture};
+use orchard::circuit::RecoveryBenchmarkFixture;
 
 /// Default to one Rayon worker, while allowing a caller to select more.
 const DEFAULT_RAYON_THREADS: &str = "1";
@@ -32,27 +32,6 @@ fn peak_rss_bytes() -> Option<u64> {
     }
 }
 
-enum Fixture {
-    Native(RecoveryBenchmarkFixture),
-    Fp64(RecoveryFp64BenchmarkFixture),
-}
-
-impl Fixture {
-    fn prove(&self) -> Result<Vec<u8>, String> {
-        match self {
-            Self::Native(fixture) => fixture.prove().map(|proof| proof.to_bytes()),
-            Self::Fp64(fixture) => fixture.prove().map(|proof| proof.to_bytes()),
-        }
-    }
-
-    fn decode_and_verify(&self, bytes: &[u8]) -> bool {
-        match self {
-            Self::Native(fixture) => fixture.decode_and_verify(bytes),
-            Self::Fp64(fixture) => fixture.decode_and_verify(bytes),
-        }
-    }
-}
-
 fn clock() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -74,25 +53,12 @@ fn main() {
         std::env::set_var("RAYON_NUM_THREADS", DEFAULT_RAYON_THREADS);
     }
 
-    let fixture =
-        if benchmark_var("HINOKI_MASKED_FP64", "HINOKI_MASKED_AKITA").as_deref() == Ok("0") {
-            Fixture::Native(RecoveryBenchmarkFixture::build())
-        } else if std::env::var("HINOKI_SEPARATE_BINARY").as_deref() == Ok("0") {
-            Fixture::Fp64(
-                RecoveryBenchmarkFixture::build()
-                    .into_fp64()
-                    .expect("compile the masked fp64 bridge"),
-            )
-        } else {
-            Fixture::Fp64(RecoveryFp64BenchmarkFixture::build_separated())
-        };
-    if let Fixture::Fp64(fixture) = &fixture {
-        let (arithmetic, total) = fixture.opening_columns();
-        println!(
-            "fp64 Recovery layout packed_words={} arithmetic_columns={arithmetic}/{total}",
-            fixture.packed_words()
-        );
-    }
+    let fixture = RecoveryBenchmarkFixture::build();
+    let (arithmetic, total) = fixture.opening_columns();
+    println!(
+        "fp64 Recovery layout packed_words={} arithmetic_columns={arithmetic}/{total}",
+        fixture.packed_words()
+    );
     let samples = benchmark_var("HINOKI_MASKED_FP64_SAMPLES", "HINOKI_MASKED_AKITA_SAMPLES")
         .map_or(BENCHMARK_SAMPLES, |count| {
             count.parse().expect("number of warm samples")
@@ -101,7 +67,10 @@ fn main() {
     for run in 0..=samples {
         let begin = clock();
         let start = Instant::now();
-        let proof = fixture.prove().expect("synthesize and prove recovery");
+        let proof = fixture
+            .prove()
+            .expect("synthesize and prove recovery")
+            .to_bytes();
         let synthesis_prove_ms = start.elapsed().as_secs_f64() * 1_000.0;
         let end = clock();
         println!("rss-proof-window {begin} {end}");

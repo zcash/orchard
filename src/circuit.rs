@@ -1417,12 +1417,9 @@ mod fingerprint;
 #[cfg(feature = "recovery-circuit")]
 mod recovery;
 
-#[cfg(feature = "recovery-circuit")]
-#[doc(hidden)]
-pub use recovery::RecoveryFp64BenchmarkFixture as RecoveryAkitaBenchmarkFixture;
 /// A checked fixture for benchmarking the experimental Ironwood recovery prover.
 #[cfg(feature = "recovery-circuit")]
-pub use recovery::{RecoveryBenchmarkFixture, RecoveryFp64BenchmarkFixture};
+pub use recovery::RecoveryBenchmarkFixture;
 
 #[cfg(test)]
 mod benchmark;

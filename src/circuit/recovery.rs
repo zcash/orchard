@@ -68,6 +68,9 @@
 //!   `rho` of the two outputs distinct.
 //!
 //! The pinned proof uses Hinoki, enabled by `halo2_proofs/unstable-hinoki`.
+//! Every proof, in the tests and in the benchmark, uses one profile: compact
+//! masking for zero knowledge, the hash columns outside the arithmetic
+//! opening, and the masked fp64 bridge.
 //! The Pallas circuit binds the leaf data to the note and exposes it to the
 //! backend, which proves both BLAKE3 paths against the public anchor. The
 //! module is compiled only with the experimental
@@ -130,7 +133,7 @@ mod proof;
 mod testing;
 mod tree;
 
-pub use testing::{RecoveryBenchmarkFixture, RecoveryFp64BenchmarkFixture};
+pub use testing::RecoveryBenchmarkFixture;
 #[cfg(test)]
 mod tests;
 
