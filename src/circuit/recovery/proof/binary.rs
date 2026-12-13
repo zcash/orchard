@@ -1,14 +1,15 @@
 //! Binary gates for recovery membership and the delegated PRFexpand calls.
 //!
-//! Construction depends only on captured cell addresses and hash lengths. Witness
-//! values are supplied separately, in input-allocation order, through `Recipe`.
+//! Construction depends only on the cell addresses of the paths and on the hashes
+//! that Halo 2's BLAKE2b gadget captured, which bind themselves. Witness values are
+//! supplied separately, in input-allocation order, through `Recipe`.
 
 use alloc::vec::Vec;
 use core::array;
 
 use ff::PrimeField;
 use halo2_gadgets::{
-    blake2b::{binary::hash as blake2b_hash, NIBBLES_PER_BYTE},
+    blake2b::binary::{message_bits, CapturedHash},
     utilities::blake3::binary::derive_key_block,
 };
 use halo2_proofs::plonk::bitz::{BinaryCircuit, BinaryCircuitBuilder, BinaryWire, CellAddress};
@@ -17,7 +18,7 @@ use super::super::{
     tree::{node_context, RecoveryPath, DEPTH, LEAF_CONTEXT, ROOT_LIMBS, ROOT_LIMB_BYTES},
     Fp, FIELD_BYTES, NOTES,
 };
-use super::{layout::LEAF_FIELDS, Blake2bCall};
+use super::layout::LEAF_FIELDS;
 
 /// The leaf hashes the commitment and rho; its final field is only the note value.
 const LEAF_COORDINATES: usize = LEAF_FIELDS - 1;
@@ -31,8 +32,6 @@ const WORD_BITS: usize = u32::BITS as usize;
 const CV_WORDS: usize = blake3::OUT_LEN / core::mem::size_of::<u32>();
 /// Each root limb contains half of the BLAKE3 digest.
 const ROOT_LIMB_BITS: usize = ROOT_LIMB_BYTES * u8::BITS as usize;
-/// Width of each captured nibble, derived from the gadget's public byte layout.
-const NIBBLE_BITS: usize = u8::BITS as usize / NIBBLES_PER_BYTE;
 
 /// The input count and hash lengths needed to encode binary witnesses.
 #[derive(Debug)]
@@ -41,7 +40,8 @@ pub(super) struct Recipe {
     hash_bytes: Vec<usize>,
 }
 
-/// Bind both membership paths and every delegated hash to the field circuit.
+/// Bind both membership paths to the field circuit, and add every delegated hash,
+/// which the BLAKE2b gadget binds to the cells that it captured.
 ///
 /// The value cell is intentionally not used here: the field circuit decides
 /// whether to compare each computed root with the public anchor. Both limbs of
@@ -50,15 +50,9 @@ pub(super) fn compile(
     circuit: BinaryCircuitBuilder,
     leaves: [[CellAddress; LEAF_FIELDS]; NOTES],
     roots: [[CellAddress; ROOT_LIMBS]; NOTES],
-    hashes: &[Blake2bCall],
+    hashes: &[CapturedHash],
     hash_word_budgets: [usize; 2],
 ) -> Result<(BinaryCircuit, Recipe), &'static str> {
-    if hashes.iter().any(|hash| {
-        hash.preimage.len().checked_div(NIBBLES_PER_BYTE) != Some(hash.message_bytes)
-            || !hash.preimage.len().is_multiple_of(NIBBLES_PER_BYTE)
-    }) {
-        return Err("BLAKE2b preimage must contain the declared number of whole bytes");
-    }
     let [membership_budget, prf_budget] = hash_word_budgets;
     let mut builder = Builder {
         circuit: circuit.with_word_additions(0, membership_budget),
@@ -73,8 +67,8 @@ pub(super) fn compile(
     builder.circuit = builder.circuit.with_word_additions(0, prf_budget);
     let mut hash_bytes = Vec::with_capacity(hashes.len());
     for hash in hashes {
-        builder.blake2b(hash)?;
-        hash_bytes.push(hash.message_bytes);
+        hash.bind(&mut builder.circuit)?;
+        hash_bytes.push(hash.message_bytes());
     }
     let circuit = builder.circuit.build();
     let recipe = Recipe {
@@ -120,7 +114,11 @@ impl Recipe {
                 inputs.extend(sibling.iter().copied().flat_map(byte_bits));
             }
         }
-        inputs.extend(hash_preimages.iter().flatten().copied().flat_map(byte_bits));
+        inputs.extend(
+            hash_preimages
+                .iter()
+                .flat_map(|message| message_bits(message)),
+        );
         if inputs.len() != self.input_count {
             return Err("recovery binary input length mismatch");
         }
@@ -154,21 +152,6 @@ impl Builder {
         self.circuit
             .assign(linear, product)
             .expect("hash wires and slot count are valid")
-    }
-
-    /// Bind the binary hash's input nibbles and digest words to the field circuit.
-    fn blake2b(&mut self, call: &Blake2bCall) -> Result<(), &'static str> {
-        let message: Vec<_> = (0..call.preimage.len() * NIBBLE_BITS)
-            .map(|_| self.input())
-            .collect();
-        for (&cell, bits) in call.preimage.iter().zip(message.chunks_exact(NIBBLE_BITS)) {
-            self.circuit.bind(cell, bits)?;
-        }
-        let digest = blake2b_hash(&mut self.circuit, &call.personalization, &message)?;
-        for (cell, word) in call.digest.into_iter().zip(digest) {
-            self.circuit.bind(cell, &word)?;
-        }
-        Ok(())
     }
 
     fn children(&mut self, direction: &BinaryWire, digest: &Word, sibling: &Word) -> (Word, Word) {
@@ -223,8 +206,6 @@ mod tests {
     use alloc::vec;
     use ff::FromUniformBytes;
     use proptest::prelude::*;
-
-    use crate::note::PRF_EXPAND_PERSONALIZATION;
 
     use super::*;
 
@@ -297,28 +278,7 @@ mod tests {
             prop_assert!(recipe.witness_inputs(&paths, &[vec![]]).is_err());
             let expects_message = Recipe { input_count: recipe.input_count, hash_bytes: vec![1] };
             prop_assert!(expects_message.witness_inputs(&paths, &[vec![]]).is_err());
-            prop_assert!(expects_message.witness_inputs(&paths, &[vec![0; NIBBLES_PER_BYTE]]).is_err());
-        }
-
-        #[test]
-        fn rejects_inconsistent_hash_boundaries(message_bytes in 0usize..=usize::from(u8::MAX)) {
-            let leaves = [[(LEAF_COLUMN, 0); LEAF_FIELDS]; NOTES];
-            let roots = [[(ROOT_COLUMN, 0); ROOT_LIMBS]; NOTES];
-            let mut call = Blake2bCall {
-                preimage: (0..message_bytes * NIBBLES_PER_BYTE)
-                    .map(|row| (LEAF_COLUMN, row))
-                    .collect(),
-                digest: array::from_fn(|word| (ROOT_COLUMN, word)),
-                personalization: *PRF_EXPAND_PERSONALIZATION,
-                message_bytes,
-            };
-
-            let mut wrong_length = call.clone();
-            wrong_length.message_bytes += 1;
-            prop_assert!(compile(BinaryCircuitBuilder::new(), leaves, roots, &[wrong_length], [0; 2]).is_err());
-
-            call.preimage.push((LEAF_COLUMN, 0));
-            prop_assert!(compile(BinaryCircuitBuilder::new(), leaves, roots, &[call], [0; 2]).is_err());
+            prop_assert!(expects_message.witness_inputs(&paths, &[vec![0; 2]]).is_err());
         }
     }
 }

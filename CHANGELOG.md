@@ -8,9 +8,10 @@ and this project adheres to Rust's notion of
 ## [Unreleased]
 
 ### Added
-- The `recovery-circuit` feature flag, enabling `halo2_proofs/unstable-plonk-fri`.
-  It gates a test-only model of the ZIP 2005 recovery circuit, the
-  IronwoodJoinSplit statement, and adds no public API.
+- The `recovery-circuit` feature flag, enabling `halo2_gadgets/unstable-hinoki`
+  and `test-dependencies`. It gates an experimental model of the ZIP 2005
+  recovery circuit, the IronwoodJoinSplit statement, and adds
+  `orchard::circuit::RecoveryBenchmarkFixture` for its benchmark.
 
 ## [0.17.0-pre.0] - 2026-12-08
 

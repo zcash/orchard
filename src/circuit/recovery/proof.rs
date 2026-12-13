@@ -17,7 +17,6 @@ use super::{
 mod binary;
 mod layout;
 mod preimages;
-pub(super) use layout::Blake2bCall;
 
 /// Preserve the domain of the original signed recovery transcript.
 const TRANSCRIPT_DOMAIN: &[u8] = b"zcash/ironwood-bitz-signed-recovery/native-pallas/v1";
@@ -254,42 +253,61 @@ mod tests {
     use super::*;
     use crate::circuit::recovery::testing::join_split_fixture;
     use ff::Field;
-    use halo2_gadgets::blake2b::NIBBLES_PER_BYTE;
     use halo2_proofs::plonk::Circuit;
 
     #[test]
-    fn rejects_a_misbound_binary_blake2b_digest() {
-        let (circuit, instance) = join_split_fixture();
+    fn rejects_a_key_that_omits_a_delegated_hash() {
+        let (circuit, _) = join_split_fixture();
         let circuit = circuit.with_blake2b::<true>();
-        let instances = instance.to_halo2_instance();
-        let instances = instance_refs(&instances);
-        let mut layout = layout::Layout::from_circuit(&circuit).unwrap();
-        layout.hashes[0].digest.swap(0, 1);
-        let (binary, recipe) = binary::compile(
-            BinaryCircuitBuilder::new(),
-            layout.leaves,
-            layout.roots,
-            &layout.hashes,
-            [0; 2],
-        )
-        .unwrap();
-        let key = Key::from_circuit_with_binary(
-            ROW_LOG,
-            &circuit,
-            TRANSCRIPT_DOMAIN,
-            Some(instance_shape()),
-            binary,
-            PROFILE,
-        )
-        .unwrap();
-        let inputs = recipe
-            .witness_inputs(
-                &paths(&circuit).unwrap(),
-                &preimages::capture(&circuit).unwrap(),
+        let layout = layout::Layout::from_circuit(&circuit).unwrap();
+        // Halo 2 requires a binding for every captured cell, so that no key leaves
+        // a digest for the prover to choose.
+        for omitted in [0, layout.hashes.len() - 1] {
+            let mut hashes = layout.hashes.clone();
+            hashes.remove(omitted);
+            let (binary, _) = binary::compile(
+                BinaryCircuitBuilder::new(),
+                layout.leaves,
+                layout.roots,
+                &hashes,
+                [0; 2],
             )
             .unwrap();
-        if let Ok(proof) = key.prove_circuit_with_binary(&circuit, &instances, &inputs) {
-            assert!(!key.verify(&instances, &proof));
+            let key = Key::from_circuit_with_binary(
+                ROW_LOG,
+                &circuit,
+                TRANSCRIPT_DOMAIN,
+                Some(instance_shape()),
+                binary,
+                PROFILE,
+            );
+            assert!(key.is_err(), "without hash {omitted}");
+        }
+        assert!(Key::from_circuit(ROW_LOG, &circuit, TRANSCRIPT_DOMAIN, PROFILE).is_err());
+    }
+
+    #[test]
+    fn rejects_a_hash_input_that_differs_from_its_captured_preimage() {
+        let (circuit, instance) = join_split_fixture();
+        let circuit = circuit.with_blake2b::<true>();
+        let key = RecoveryKey::from_circuit(&circuit).unwrap();
+        let instances = instance.to_halo2_instance();
+        let instances = instance_refs(&instances);
+        let paths = paths(&circuit).unwrap();
+        let preimages = preimages::capture(&circuit).unwrap();
+        let accepts = |preimages: &[Vec<u8>]| {
+            let inputs = key.recipe.witness_inputs(&paths, preimages).unwrap();
+            key.key
+                .prove_circuit_with_binary(&circuit, &instances, &inputs)
+                .is_ok_and(|proof| key.key.verify(&instances, &proof))
+        };
+        assert!(accepts(&preimages));
+        // Each delegated hash is of the bytes that the field circuit captured.
+        for call in 0..preimages::CALLS {
+            let mut changed = preimages.clone();
+            let middle = changed[call].len() / 2;
+            changed[call][middle] ^= 1;
+            assert!(!accepts(&changed), "call {call}");
         }
     }
 
@@ -304,11 +322,10 @@ mod tests {
         assert_eq!(known.hashes, unknown.hashes);
         assert_eq!(known.hashes.len(), preimages::CALLS);
         for (hash, length) in known.hashes.iter().zip(preimages::lengths()) {
-            assert_eq!(hash.message_bytes, length);
-            assert_eq!(hash.preimage.len(), length * NIBBLES_PER_BYTE);
+            assert_eq!(hash.message_bytes(), length);
             assert_eq!(
-                hash.personalization,
-                *crate::note::PRF_EXPAND_PERSONALIZATION
+                hash.personalization(),
+                crate::note::PRF_EXPAND_PERSONALIZATION
             );
         }
     }

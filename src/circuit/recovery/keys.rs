@@ -1,13 +1,11 @@
 //! Derive the legacy key components that the join-split binds to `sk`.
 
-use alloc::vec::Vec;
-
 use crate::constants::fixed_bases::spend_auth_g::generator as spend_auth_generator;
 
 use halo2_gadgets::{
     blake2b::{Blake2bConfig, Blake2bHasher},
     ecc::chip::CompleteCurveConfig,
-    utilities::reduction::ReductionConfig,
+    utilities::reduction::{CanonicalWords, CheckedWord, ReductionConfig},
 };
 
 use super::{
@@ -24,7 +22,7 @@ pub(super) fn spend_validating_key_x(
     curve: &CompleteCurveConfig,
     reduction: &ReductionConfig,
     layouter: &mut impl Layouter<Fp>,
-    ask: &[Cell],
+    ask: &[CheckedWord],
 ) -> Result<Cell, Error> {
     let ask = reduction.limb_bits(layouter.namespace(|| "ask bits"), ask)?;
     let ak = curve.multiply(layouter.namespace(|| "ak"), spend_auth_generator(), &ask)?;
@@ -36,9 +34,9 @@ pub(super) fn spend_validating_key_x(
 
 /// Canonical radix-2^64 limbs. The scalar and base values use distinct moduli.
 pub(super) struct LegacyKeyLimbs {
-    pub(super) ask: Vec<Cell>,
-    pub(super) nk: Vec<Cell>,
-    pub(super) external_rivk: Vec<Cell>,
+    pub(super) ask: CanonicalWords<Scalar>,
+    pub(super) nk: CanonicalWords<Fp>,
+    pub(super) external_rivk: CanonicalWords<Scalar>,
 }
 
 /// Derive `ask`, `nk` and the external `rivk` from the spending key, as canonical
@@ -82,10 +80,10 @@ pub(super) fn internal_rivk_limbs(
     hash: &Blake2bConfig,
     reduction: &ReductionConfig,
     mut layouter: impl Layouter<Fp>,
-    external_rivk: &[Cell],
-    ak_words: &[Cell],
-    nk_words: &[Cell],
-) -> Result<Vec<Cell>, Error> {
+    external_rivk: &[CheckedWord],
+    ak_words: &[CheckedWord],
+    nk_words: &[CheckedWord],
+) -> Result<CanonicalWords<Scalar>, Error> {
     let digest = layouter.assign_region(
         || "ZIP 32 internal rivk",
         |mut region| {
@@ -101,7 +99,7 @@ pub(super) fn internal_rivk_limbs(
 
 #[cfg(test)]
 mod tests {
-    use alloc::vec;
+    use alloc::{vec, vec::Vec};
 
     use proptest::{
         strategy::{Strategy, ValueTree},
@@ -176,19 +174,21 @@ mod tests {
                 self.spending_key,
             )?;
             curve.load(&mut layouter)?;
-            let ask = if self.zero_ask {
-                reduction.witness_words(
+            let zero;
+            let ask: &[CheckedWord] = if self.zero_ask {
+                zero = reduction.witness_words(
                     &mut layouter,
                     "zero ask limb",
                     Value::known([0; FIELD_WORDS]),
-                )?
+                )?;
+                &zero
             } else {
-                limbs.ask
+                &limbs.ask
             };
-            let ak_x = spend_validating_key_x(&curve, &reduction, &mut layouter, &ask)?;
+            let ak_x = spend_validating_key_x(&curve, &reduction, &mut layouter, ask)?;
             for (row, cell) in core::iter::once(&ak_x)
-                .chain(&limbs.nk)
-                .chain(&limbs.external_rivk)
+                .chain(limbs.nk.iter().map(|word| &**word))
+                .chain(limbs.external_rivk.iter().map(|word| &**word))
                 .enumerate()
             {
                 layouter.constrain_instance(cell.cell(), instance, row)?;

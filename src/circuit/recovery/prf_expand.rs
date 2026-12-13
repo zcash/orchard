@@ -7,12 +7,13 @@
 //!
 //! [concreteprfs]: https://zips.z.cash/protocol/protocol.pdf#concreteprfs
 
-use alloc::vec::Vec;
-
-use halo2_gadgets::blake2b::{Blake2bHasher, CheckedNibble, NIBBLES_PER_BYTE};
+use halo2_gadgets::{
+    blake2b::{Blake2bHasher, CheckedNibble, DIGEST_WORDS, NIBBLES_PER_BYTE},
+    utilities::reduction::CheckedWord,
+};
 use halo2_proofs::plonk::Error;
 
-use super::{Cell, KEY_BYTES};
+use super::KEY_BYTES;
 use crate::note::PRF_EXPAND_PERSONALIZATION;
 
 // The domain separators of the `PRF^expand` calls that the circuit constrains.
@@ -40,7 +41,7 @@ pub(super) fn prf_expand(
     key: &[CheckedNibble],
     domain: u8,
     inputs: &[&[CheckedNibble]],
-) -> Result<Vec<Cell>, Error> {
+) -> Result<[CheckedWord; DIGEST_WORDS], Error> {
     // Every key that the circuit expands is 32 bytes: `sk`, `rseed` or a `rivk`.
     assert_eq!(key.len(), KEY_BYTES * NIBBLES_PER_BYTE);
     let mut message = key.to_vec();

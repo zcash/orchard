@@ -37,16 +37,24 @@
 //! rest of the crate.
 //!
 //! The generic chips come from `halo2_gadgets`: BLAKE2b, the reduction of 512-bit
-//! integers to field elements, and Sinsemilla and scalar multiplication over complete
-//! addition. The Sinsemilla and ECC chips of the Action circuit do not fit. The
-//! statement must not rely on discrete logarithms being hard to find, and it specifies
-//! complete addition for every curve operation, while the Sinsemilla chip adds
-//! incompletely, and so does scalar multiplication for most of the scalar. A note also
-//! enters as the preimage of its `rcm`, which the BLAKE2b and reduction chips constrain.
-//! The Hinoki proof checks BLAKE2b in the same binary trace as membership.
-//! The Pallas layout is also available for comparison and constraint tests.
-//! The chips assign through `halo2_gadgets::utilities::rigidity`, so that the tests
-//! can replace one assigned value and check where the constraints reject it.
+//! integers to field elements, and the curve arithmetic. The statement must not rely
+//! on discrete logarithms being hard to find, so each incomplete addition needs an
+//! argument that it cannot reach an exceptional case:
+//!
+//! - Sinsemilla adds incompletely, and requires distinct x-coordinates in each
+//!   addition, so an exceptional input has no satisfying witness.
+//! - A fixed-base multiplication adds offset multiples, which cannot be exceptional,
+//!   in each window but the last, which adds completely.
+//! - `[ivk] g_d` uses the variable-base multiplication of the Action circuit, whose
+//!   incomplete additions the range of the scalar keeps from exceptional cases.
+//! - Every other addition is complete, including the blinding of a Sinsemilla hash
+//!   by `[r] R`.
+//!
+//! A note also enters as the preimage of its `rcm`, which the BLAKE2b and reduction
+//! chips constrain. The Hinoki proof checks BLAKE2b in the same binary trace as
+//! membership. The Pallas layout is also available for comparison and constraint tests.
+//! The chips assign through `halo2_gadgets::utilities::rigidity`, so that a test can
+//! replace one assigned value and check that the proof rejects it.
 //!
 //! # What the model leaves open
 //!
@@ -59,7 +67,7 @@
 //!   does: a nullifier must not repeat within a transaction. The same rule keeps the
 //!   `rho` of the two outputs distinct.
 //!
-//! The pinned proof uses Hinoki, enabled by `halo2_proofs/unstable-plonk-bitz`.
+//! The pinned proof uses Hinoki, enabled by `halo2_proofs/unstable-hinoki`.
 //! The Pallas circuit binds the leaf data to the note and exposes it to the
 //! backend, which proves both BLAKE3 paths against the public anchor. The
 //! module is compiled only with the experimental
@@ -78,7 +86,7 @@ use alloc::{vec, vec::Vec};
 use crate::{
     constants::{fixed_bases::OrchardBaseFieldBases, OrchardCommitDomains, L_ORCHARD_BASE},
     keys::{Scope, SpendingKey},
-    note::{ExtractedNoteCommitment, Note, Nullifier, RandomSeed, Rho},
+    note::{ExtractedNoteCommitment, Note, Nullifier, RandomSeed, Rho, PRF_EXPAND_PERSONALIZATION},
     value::{NoteValue, ValueSum},
 };
 use ff::{Field, PrimeField};
@@ -86,7 +94,10 @@ use halo2_gadgets::{
     blake2b::Blake2bConfig,
     ecc::chip::{CompleteCurveConfig, FixedPoint as _},
     sinsemilla::{CommitDomains, HashDomains},
-    utilities::{reduction::ReductionConfig, rigidity},
+    utilities::{
+        reduction::{CheckedWord, ReductionConfig},
+        rigidity,
+    },
 };
 use halo2_proofs::{
     circuit::{AssignedCell, Layouter, SimpleFloorPlanner, Value},
@@ -212,7 +223,7 @@ impl Config {
 
         let first_hash = Blake2bConfig::configure(meta);
         let first_hash = if BINARY_BLAKE2B {
-            first_hash.with_binary_capture(meta)
+            first_hash.with_binary_capture(meta, PRF_EXPAND_PERSONALIZATION)
         } else {
             first_hash
         };
@@ -409,7 +420,7 @@ fn derive_keys(
     let (q, r) = commit_bases(OrchardCommitDomains::CommitIvk);
     let ivk_hash = curve.sinsemilla_hash(layouter.namespace(|| "shared IVK hash"), q, &message)?;
 
-    let mut derive_ivk = |scope: &'static str, rivk: &[Cell]| {
+    let mut derive_ivk = |scope: &'static str, rivk: &[CheckedWord]| {
         let mut layouter = layouter.namespace(|| scope);
         let bits = reduction.limb_bits(layouter.namespace(|| "rivk bits"), rivk)?;
         let ivk = curve
@@ -443,14 +454,16 @@ impl InputNote {
 
         // Old note commitment integrity, with `psi` and `rcm` derived from `rseed`.
         let preimage = self.note.as_ref().map(qr_preimage).transpose_array();
-        let (words, rcm) = note_hash_limbs(
+        let (words, psi_words, rcm) = note_hash_limbs(
             hash,
             reduction,
             layouter.namespace(|| "ZIP 2005 note hash"),
             &preimage,
         )?;
-        let rho_words = &words[RHO_WORD..PSI_WORD];
-        reduction.require_base_words(layouter.namespace(|| "canonical rho"), rho_words)?;
+        let rho_words = reduction.require_base_words(
+            layouter.namespace(|| "canonical rho"),
+            &words[RHO_WORD..PSI_WORD],
+        )?;
         let (commitment, bits) = note_commit(
             curve,
             reduction,
@@ -494,8 +507,8 @@ impl InputNote {
         )?;
 
         // Nullifier integrity.
-        let rho = reduction.base_from_words(layouter.namespace(|| "rho"), rho_words)?;
-        let psi = reduction.base_from_words(layouter.namespace(|| "psi"), &words[PSI_WORD..])?;
+        let rho = reduction.base_from_words(layouter.namespace(|| "rho"), &rho_words)?;
+        let psi = reduction.base_from_words(layouter.namespace(|| "psi"), &psi_words)?;
         let prf = payment.hash(
             layouter.namespace(|| "Orchard nullifier PRF"),
             [nk.clone(), rho.clone()],
@@ -519,7 +532,7 @@ impl InputNote {
             .x();
 
         // Hinoki's binary trace checks the path for each nonzero input.
-        let value = words[VALUE_WORD].clone();
+        let value = (*words[VALUE_WORD]).clone();
         payment.bind_recovery_leaf(
             layouter.namespace(|| "recovery leaf"),
             &commitment.x(),
@@ -558,7 +571,7 @@ impl OutputNote {
                 qr_preimage_from_parts(rseed, g_d, pk_d, value, rho)
             })
             .transpose_array();
-        let (words, rcm) = note_hash_limbs(
+        let (words, _, rcm) = note_hash_limbs(
             hash,
             reduction,
             layouter.namespace(|| "ZIP 2005 output note hash"),
@@ -566,9 +579,12 @@ impl OutputNote {
         )?;
 
         // Bind the canonical rho absorbed by both PRFs to the corresponding input nullifier.
-        let rho_words = &words[RHO_WORD..PSI_WORD];
-        reduction.require_base_words(layouter.namespace(|| "canonical output rho"), rho_words)?;
-        let note_rho = reduction.base_from_words(layouter.namespace(|| "output rho"), rho_words)?;
+        let rho_words = reduction.require_base_words(
+            layouter.namespace(|| "canonical output rho"),
+            &words[RHO_WORD..PSI_WORD],
+        )?;
+        let note_rho =
+            reduction.base_from_words(layouter.namespace(|| "output rho"), &rho_words)?;
         layouter.assign_region(
             || "bind output rho to input nullifier",
             |mut region| region.constrain_equal(note_rho.cell(), nullifier.cell()),
@@ -596,7 +612,7 @@ impl OutputNote {
             &pk_d,
             &bits[POINT_BITS..2 * POINT_BITS],
         )?;
-        Ok((commitment.x(), words[VALUE_WORD].clone()))
+        Ok((commitment.x(), (*words[VALUE_WORD]).clone()))
     }
 }
 

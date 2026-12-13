@@ -22,7 +22,7 @@ use crate::{
 use halo2_gadgets::{
     blake2b::{Blake2bConfig, Blake2bHasher, NIBBLES},
     ecc::chip::{CompleteCurveConfig, EccPoint},
-    utilities::reduction::{CheckedBit, ReductionConfig},
+    utilities::reduction::{CanonicalWords, CheckedBit, CheckedWord, ReductionConfig},
 };
 
 use super::{
@@ -48,17 +48,21 @@ pub(super) const VALUE_WORD: usize = RHO_WORD - 1;
 /// The bit length of the encoding of a point.
 pub(super) const POINT_BITS: usize = FIELD_WORDS * WORD_BITS;
 
+/// The note encoding, the canonical limbs of its `psi`, and the limbs of `rcm`.
+pub(super) type NoteHashLimbs = (Vec<CheckedWord>, CanonicalWords<Fp>, CanonicalWords<Scalar>);
+
 /// Derive `psi` and the quantum-recoverable `rcm`, the blinding scalar of the note
 /// commitment, from the preimage of `rcm`.
 ///
 /// Returns the encoding of the note as radix-2^64 words, in which `psi` is bound to
-/// its derivation from `rseed` and `rho`, and the limbs of `rcm`.
+/// its derivation from `rseed` and `rho`, the canonical limbs of that `psi`, and the
+/// limbs of `rcm`.
 pub(super) fn note_hash_limbs(
     hash: &Blake2bConfig,
     reduction: &ReductionConfig,
     mut layouter: impl Layouter<Fp>,
     preimage: &[Value<u8>; PREIMAGE_BYTES],
-) -> Result<(Vec<Cell>, Vec<Cell>), Error> {
+) -> Result<NoteHashLimbs, Error> {
     let (digest, psi_digest, note_words) = layouter.assign_region(
         || "ZIP 2005 BLAKE2b",
         |mut region| {
@@ -87,7 +91,7 @@ pub(super) fn note_hash_limbs(
     layouter.assign_region(
         || "bind psi to the committed note",
         |mut region| {
-            for (input, derived) in note_words[PSI_WORD..].iter().zip(&derived_psi) {
+            for (input, derived) in note_words[PSI_WORD..].iter().zip(derived_psi.iter()) {
                 region.constrain_equal(input.cell(), derived.cell())?;
             }
             Ok(())
@@ -95,7 +99,7 @@ pub(super) fn note_hash_limbs(
     )?;
     let rcm =
         reduction.reduce::<Scalar>(layouter.namespace(|| "Pallas scalar reduction"), &digest)?;
-    Ok((note_words, rcm))
+    Ok((note_words, derived_psi, rcm))
 }
 
 /// The preimage of the `rcm` of a note, which [`RandomSeed::rcm_v3`] hashes.
@@ -136,8 +140,8 @@ pub(super) fn note_commit(
     curve: &CompleteCurveConfig,
     reduction: &ReductionConfig,
     mut layouter: impl Layouter<Fp>,
-    words: &[Cell],
-    rcm: &[Cell],
+    words: &[CheckedWord],
+    rcm: &[CheckedWord],
 ) -> Result<(EccPoint, Vec<CheckedBit>), Error> {
     let bits = reduction.limb_bits(layouter.namespace(|| "encoded V3 note"), words)?;
     let blinder = reduction.limb_bits(layouter.namespace(|| "derived blinder bits"), rcm)?;
@@ -254,7 +258,7 @@ mod tests {
             mut layouter: impl Layouter<Fp>,
         ) -> Result<(), Error> {
             hash.load_table(&mut layouter)?;
-            let (_, rcm) = note_hash_limbs(
+            let (_, _, rcm) = note_hash_limbs(
                 &hash,
                 &reduction,
                 layouter.namespace(|| "QR note hash"),
