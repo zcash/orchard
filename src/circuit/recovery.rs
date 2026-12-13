@@ -66,6 +66,12 @@
 //! - It covers the keys that derive `rivk` from `sk`. The `qsk` branch of ZIP 2005 is
 //!   not constrained.
 //! - ZIP 2005 leaves the hash of the rehashed tree open. This model uses BLAKE3.
+//! - The proof binds `SigHash` through the transcript. A transaction validator
+//!   must supply the expected digest and check that the anchor is accepted.
+//! - The circuit permits the same note in both slots. `RecoveryKey` rejects
+//!   equal public nullifiers before proving, decoding or verifying, which also
+//!   keeps the two output `rho` values distinct. A transaction validator must
+//!   check for repeats across the entire transaction and against spent nullifiers.
 //!
 //! The pinned proof uses Hinoki, enabled by `halo2_proofs/unstable-hinoki`.
 //! The Pallas circuit binds the leaf data to the note, and a segment of the binary

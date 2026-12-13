@@ -69,6 +69,9 @@ impl RecoveryKey {
         circuit: &IronwoodJoinSplit<true>,
         instances: &[&[Fp]],
     ) -> Result<HinokiProof, String> {
+        if !self.check_instance(instances) {
+            return Err("invalid Recovery public inputs".into());
+        }
         self.key.prove_circuit(circuit, instances)
     }
 
@@ -79,7 +82,34 @@ impl RecoveryKey {
 
     /// Check a wire statement as well, including malformed-column rejection tests.
     pub(super) fn verify_instances(&self, instances: &[Vec<Fp>], proof: &HinokiProof) -> bool {
-        self.key.verify(&instance_refs(instances), proof)
+        let instances = instance_refs(instances);
+        self.check_instance(&instances) && self.key.verify(&instances, proof)
+    }
+
+    /// Check the wire shape, integer bounds and both public nullifiers.
+    pub(super) fn accepts_instance(&self, instances: &[Vec<Fp>]) -> bool {
+        self.check_instance(&instance_refs(instances))
+    }
+
+    // Membership alone allows the same note in both slots. Enforce distinct
+    // nullifiers here, including for zero-valued inputs. A transaction validator
+    // must also check other proofs and the spent nullifier set.
+    fn check_instance(&self, instances: &[&[Fp]]) -> bool {
+        let Some([first, second]) = instances
+            .get(PRIMARY_COLUMN)
+            .and_then(|column| column.get(NULLIFIER_ROW..COMMITMENT_ROW))
+        else {
+            return false;
+        };
+        first != second && self.key.accepts_instance(instances)
+    }
+
+    /// Validate the public columns before decoding with the compiled key.
+    pub(super) fn decode_proof(&self, instances: &[Vec<Fp>], bytes: &[u8]) -> Option<HinokiProof> {
+        if !self.accepts_instance(instances) {
+            return None;
+        }
+        HinokiProof::from_bytes(&self.key, bytes)
     }
 }
 
@@ -109,8 +139,43 @@ fn instance_shape() -> InstanceShape {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{circuit::recovery::testing::join_split_fixture, value::NoteValue};
+    use crate::{
+        circuit::recovery::{
+            testing::{fixture_with_output_rho, join_split_fixture, FIXTURE_INPUTS},
+            InputNote,
+        },
+        value::{NoteValue, ValueSum},
+    };
     use ff::Field;
+    use halo2_proofs::plonk::Circuit;
+
+    #[test]
+    fn rejects_a_valid_raw_proof_with_a_repeated_nullifier() {
+        // Authenticate just one note. Spend it twice and derive both output
+        // rhos from its nullifier so that the bare circuit balances.
+        let amount = FIXTURE_INPUTS[0];
+        let (mut circuit, mut instance) =
+            fixture_with_output_rho([amount, 0], [amount; NOTES], ValueSum::zero(), [0; NOTES]);
+        circuit.inputs[1] = InputNote {
+            note: circuit.inputs[0].note,
+            g_d: circuit.inputs[0].g_d,
+            path: circuit.inputs[0].path.clone(),
+            scope: circuit.inputs[0].scope,
+        };
+        instance.nullifiers[1] = instance.nullifiers[0];
+        let circuit = circuit.with_blake2b::<true>();
+        let key = RecoveryKey::from_circuit(&circuit.without_witnesses()).unwrap();
+        let instances = instance.to_halo2_instance();
+        let columns = instance_refs(&instances);
+        let proof = key.key.prove_circuit(&circuit, &columns).unwrap();
+        assert!(key.key.verify(&columns, &proof));
+
+        assert!(!key.accepts_instance(&instances));
+        assert!(key.prove(&circuit, &instance).is_err());
+        assert!(key.decode_proof(&instances, &proof.to_bytes()).is_none());
+        assert!(!key.verify_instances(&instances, &proof));
+        assert!(!key.verify(&instance, &proof));
+    }
 
     #[test]
     fn signed_statement_has_exact_lengths_and_bounds() {
