@@ -260,7 +260,7 @@ mod tests {
     use crate::value::{NoteValue, ValueSum};
     use alloc::vec::Vec;
     use ff::PrimeField;
-    use halo2_proofs::plonk::bitz::{InstanceShape, InstanceValue, Key};
+    use halo2_proofs::plonk::hinoki::{BinaryCircuit, HinokiKey, InstanceShape, InstanceValue};
     use halo2_proofs::{
         circuit::{SimpleFloorPlanner, Value},
         dev::MockProver,
@@ -348,16 +348,21 @@ mod tests {
         let empty_shape = BalanceFixture::new(&[NoteValue::ZERO; 2], &[NoteValue::ZERO; 2]);
         let key_fixture = MockProver::run(ROW_LOG, &empty_shape, key_instances).unwrap();
         key_fixture.assert_satisfied();
-        let key = Key::from_circuit_with_shape(
+        let key = HinokiKey::from_circuit_with_separated_binary(
             ROW_LOG,
             &empty_shape,
             BALANCE_TEST_DOMAIN,
-            InstanceShape::new([[InstanceValue::Signed(i64::BITS as u8)]]),
+            Some(InstanceShape::new([[InstanceValue::Signed(
+                i64::BITS as u8,
+            )]])),
+            BinaryCircuit::default(),
             PROFILE,
         )
         .unwrap();
         MockProver::run(ROW_LOG, &fixture, instances.clone()).unwrap();
-        let proof = key.prove_circuit(&fixture, &[&instances[0]]).unwrap();
+        let proof = key
+            .prove_circuit_with_binary(&fixture, &[&instances[0]], &[])
+            .unwrap();
         assert!(key.verify(&[&instances[0]], &proof));
         assert!(!key.verify(&[&public_balance(input - output)[0]], &proof));
         let opposite = ((output - input) + (output - input)).unwrap();

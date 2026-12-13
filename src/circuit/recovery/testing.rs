@@ -11,7 +11,7 @@ use crate::{
     Note, NoteVersion,
 };
 use group::Curve;
-use halo2_proofs::{circuit::Value, plonk::bitz::Fp64Proof};
+use halo2_proofs::{circuit::Value, plonk::hinoki::HinokiProof};
 use proptest::{
     strategy::{Strategy, ValueTree},
     test_runner::TestRunner,
@@ -197,7 +197,7 @@ impl RecoveryBenchmarkFixture {
     }
 
     /// Synthesize the witness and generate a proof using the prepared key.
-    pub fn prove(&self) -> Result<Fp64Proof, String> {
+    pub fn prove(&self) -> Result<HinokiProof, String> {
         self.key.prove_with_paths(
             &self.circuit,
             &self.instances.each_ref().map(Vec::as_slice),
@@ -208,7 +208,7 @@ impl RecoveryBenchmarkFixture {
     /// Decode a proof and verify it against the public inputs and BLAKE3 anchor.
     pub fn decode_and_verify(&self, bytes: &[u8]) -> bool {
         let key = self.key.key();
-        Fp64Proof::from_bytes(key, bytes)
+        HinokiProof::from_bytes(key, bytes)
             .is_some_and(|proof| key.verify(&self.instances.each_ref().map(Vec::as_slice), &proof))
     }
 }
@@ -223,7 +223,7 @@ fn recovery_binds_public_inputs() {
     let bytes = fixture.prove().unwrap().to_bytes();
     assert!(fixture.decode_and_verify(&bytes));
     let key = fixture.key.key();
-    let proof = Fp64Proof::from_bytes(key, &bytes).unwrap();
+    let proof = HinokiProof::from_bytes(key, &bytes).unwrap();
     for column in 0..INSTANCE_COLUMNS {
         let mut changed = fixture.instances.clone();
         changed[column][0] += Fp::ONE;
@@ -237,7 +237,7 @@ fn recovery_binds_the_opening_profile() {
     use super::proof::PROFILE;
 
     // The same commitment geometry without the Johnson slacks, which samples more rows.
-    let unslacked = halo2_proofs::plonk::bitz::OpeningProfile {
+    let unslacked = halo2_proofs::plonk::hinoki::OpeningProfile {
         ladder: "beep-mask-pallas-compact:6-8",
         ..PROFILE
     };

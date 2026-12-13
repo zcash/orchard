@@ -8,7 +8,7 @@ use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
 use halo2_gadgets::blake2b::binary::{CapturedHash, CapturedHashes};
 use halo2_proofs::plonk::{
-    bitz::{CellAddress, CircuitLayout},
+    hinoki::{CellAddress, CircuitLayout},
     ConstraintSystem,
 };
 

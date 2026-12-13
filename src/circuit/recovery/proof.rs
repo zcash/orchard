@@ -2,8 +2,8 @@
 
 use alloc::{string::String, vec, vec::Vec};
 
-use halo2_proofs::plonk::bitz::{
-    BinaryCircuit, BinaryCircuitBuilder, Fp64Key, Fp64Proof, InstanceShape, InstanceValue,
+use halo2_proofs::plonk::hinoki::{
+    BinaryCircuit, BinaryCircuitBuilder, HinokiKey, HinokiProof, InstanceShape, InstanceValue,
     OpeningProfile,
 };
 
@@ -44,7 +44,7 @@ pub(super) const PROFILE: OpeningProfile<'static> = OpeningProfile {
 /// bridge checks their bindings as bit equalities in the binary opening.
 #[derive(Debug)]
 pub(super) struct RecoveryKey {
-    key: Fp64Key,
+    key: HinokiKey,
     recipe: binary::Recipe,
 }
 
@@ -63,7 +63,7 @@ impl RecoveryKey {
         profile: OpeningProfile<'_>,
     ) -> Result<Self, String> {
         let (binary, recipe) = compile_binary(circuit)?;
-        let key = Fp64Key::from_circuit_with_separated_binary(
+        let key = HinokiKey::from_circuit_with_separated_binary(
             ROW_LOG,
             circuit,
             TRANSCRIPT_DOMAIN,
@@ -79,7 +79,7 @@ impl RecoveryKey {
         &self,
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
         instance: &Instance,
-    ) -> Result<Fp64Proof, String> {
+    ) -> Result<HinokiProof, String> {
         let instances = instance.to_halo2_instance();
         let paths = paths(circuit)?;
         self.prove_with_paths(circuit, &instance_refs(&instances), &paths)
@@ -91,19 +91,19 @@ impl RecoveryKey {
         circuit: &IronwoodJoinSplit<BINARY_BLAKE2B>,
         instances: &[&[Fp]],
         paths: &[RecoveryPath; NOTES],
-    ) -> Result<Fp64Proof, String> {
+    ) -> Result<HinokiProof, String> {
         let inputs = witness_inputs(&self.recipe, circuit, paths)?;
         self.key
             .prove_circuit_with_binary(circuit, instances, &inputs)
     }
 
     /// Verify all public inputs, including the anchor encoded in the primary column.
-    pub(super) fn verify(&self, instance: &Instance, proof: &Fp64Proof) -> bool {
+    pub(super) fn verify(&self, instance: &Instance, proof: &HinokiProof) -> bool {
         self.verify_instances(&instance.to_halo2_instance(), proof)
     }
 
     /// Check a wire statement as well, including malformed-column rejection tests.
-    pub(super) fn verify_instances(&self, instances: &[Vec<Fp>], proof: &Fp64Proof) -> bool {
+    pub(super) fn verify_instances(&self, instances: &[Vec<Fp>], proof: &HinokiProof) -> bool {
         self.key.verify(&instance_refs(instances), proof)
     }
 
@@ -118,7 +118,7 @@ impl RecoveryKey {
     }
 
     /// The proof codec needs the same key that will verify the decoded proof.
-    pub(super) fn key(&self) -> &Fp64Key {
+    pub(super) fn key(&self) -> &HinokiKey {
         &self.key
     }
 }
@@ -196,7 +196,7 @@ mod tests {
     use super::*;
     use crate::circuit::recovery::testing::join_split_fixture;
     use ff::Field;
-    use halo2_proofs::plonk::{bitz::Key, Circuit};
+    use halo2_proofs::plonk::Circuit;
 
     #[test]
     fn rejects_a_key_that_omits_a_delegated_hash() {
@@ -212,7 +212,7 @@ mod tests {
                 RECOVERY_HASH_WORD_BUDGETS,
             )
             .unwrap();
-            Fp64Key::from_circuit_with_separated_binary(
+            HinokiKey::from_circuit_with_separated_binary(
                 ROW_LOG,
                 &circuit,
                 TRANSCRIPT_DOMAIN,
@@ -229,7 +229,15 @@ mod tests {
             hashes.remove(omitted);
             assert!(compile(&hashes).is_err(), "without hash {omitted}");
         }
-        assert!(Key::from_circuit(ROW_LOG, &circuit, TRANSCRIPT_DOMAIN, PROFILE).is_err());
+        assert!(HinokiKey::from_circuit_with_separated_binary(
+            ROW_LOG,
+            &circuit,
+            TRANSCRIPT_DOMAIN,
+            Some(instance_shape()),
+            BinaryCircuit::default(),
+            PROFILE,
+        )
+        .is_err());
     }
 
     #[test]

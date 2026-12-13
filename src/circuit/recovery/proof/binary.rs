@@ -12,7 +12,7 @@ use halo2_gadgets::{
     blake2b::binary::{message_bits, CapturedHash},
     utilities::blake3::binary::derive_key_block,
 };
-use halo2_proofs::plonk::bitz::{BinaryCircuit, BinaryCircuitBuilder, BinaryWire, CellAddress};
+use halo2_proofs::plonk::hinoki::{BinaryCircuit, BinaryCircuitBuilder, BinaryWire, CellAddress};
 
 use super::super::{
     tree::{node_context, RecoveryPath, DEPTH, LEAF_CONTEXT, ROOT_LIMBS, ROOT_LIMB_BYTES},
