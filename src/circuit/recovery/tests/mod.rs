@@ -14,11 +14,12 @@ use halo2_proofs::{
 };
 
 use super::{
+    proof::RecoveryKey,
     testing::{
         fixture_with_output_rho, fixture_with_values, join_split_fixture, FIXTURE_BALANCE,
         FIXTURE_INPUTS, FIXTURE_OUTPUTS,
     },
-    Fp, KEY_BYTES, NOTES, NULLIFIER_ROW, PRIMARY_COLUMN, PRIMARY_LEN,
+    Fp, Instance, IronwoodJoinSplit, KEY_BYTES, NOTES, NULLIFIER_ROW, PRIMARY_COLUMN, PRIMARY_LEN,
 };
 
 mod roots;
@@ -44,12 +45,29 @@ fn zero_value_input_can_omit_membership() {
     let instances = instance.to_halo2_instance();
     let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
     fixture.assert_satisfied();
+    let key = RecoveryKey::from_circuit(&circuit).unwrap();
+    let proof = key.prove(&circuit, &instance).unwrap();
+    assert!(key.verify(&instance, &proof));
+}
+
+#[test]
+fn rejects_wrong_membership_for_a_nonzero_input() {
+    let (circuit, instance) = join_split_fixture();
+    let mut circuit = circuit.with_blake2b::<true>();
+    let instances = instance.to_halo2_instance();
+    let fixture = MockProver::run(ROW_LOG, &circuit, instances.clone()).unwrap();
+    fixture.assert_satisfied();
+    let key = RecoveryKey::from_circuit(&circuit).unwrap();
+    circuit.inputs[1].path.as_mut().unwrap().position ^= 1;
+    let result = key.prove(&circuit, &instance);
+    assert!(result.is_err() || !key.verify(&instance, &result.unwrap()));
 }
 
 #[test]
 fn rejects_the_membership_path_of_another_note() {
     let (circuit, instance) = join_split_fixture();
     let mut circuit = circuit.with_blake2b::<true>();
+    let key = RecoveryKey::from_circuit(&circuit).unwrap();
     // The path of input 1 opens to the public anchor, but from the leaf of input 1.
     // The segment of input 0 reads the leaf of input 0 from its cells, so the root
     // that it computes differs from the anchor.
@@ -60,6 +78,7 @@ fn rejects_the_membership_path_of_another_note() {
             .verify()
             .is_err()
     );
+    assert!(hinoki_rejects(&key, &circuit, &instance));
 }
 
 /// Whether the witness satisfies every gate and every lookup, and breaks a copy
@@ -70,6 +89,16 @@ fn only_copies_fail(prover: &MockProver<Fp>) -> bool {
             .iter()
             .all(|failure| matches!(failure, VerifyFailure::Permutation { .. }))
     })
+}
+
+/// Whether Hinoki refuses to prove the witness, or proves something that does not verify.
+fn hinoki_rejects(
+    key: &RecoveryKey,
+    circuit: &IronwoodJoinSplit<true>,
+    instance: &Instance,
+) -> bool {
+    !key.prove(circuit, instance)
+        .is_ok_and(|proof| key.verify(instance, &proof))
 }
 
 #[test]
@@ -152,6 +181,10 @@ fn rejects_an_output_rho_that_is_not_the_nullifier_of_its_input() {
     );
     let prover = MockProver::run(ROW_LOG, &circuit, instance.to_halo2_instance()).unwrap();
     assert!(only_copies_fail(&prover));
+    drop(prover);
+    let circuit = circuit.with_blake2b::<true>();
+    let key = RecoveryKey::from_circuit(&circuit).unwrap();
+    assert!(hinoki_rejects(&key, &circuit, &instance));
 }
 
 #[test]
