@@ -54,6 +54,15 @@ impl RecoveryKey {
         Ok(key)
     }
 
+    /// Only the fixture generator and the opening-profile test use an unpinned key.
+    #[cfg(test)]
+    pub(super) fn compile_for_test(
+        circuit: &IronwoodJoinSplit<true>,
+        profile: OpeningProfile<'_>,
+    ) -> Result<Self, String> {
+        Self::compile(circuit, profile)
+    }
+
     fn compile(
         circuit: &IronwoodJoinSplit<true>,
         profile: OpeningProfile<'_>,

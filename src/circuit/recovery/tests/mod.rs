@@ -22,6 +22,7 @@ use super::{
     Fp, Instance, IronwoodJoinSplit, KEY_BYTES, NOTES, NULLIFIER_ROW, PRIMARY_COLUMN, PRIMARY_LEN,
 };
 
+mod fixtures;
 mod roots;
 
 /// The domain size that `MockProver` checks the circuit with. The circuit has
