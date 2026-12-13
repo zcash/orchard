@@ -55,8 +55,9 @@
 //!   exclude these defined commitments.
 //!
 //! A note also enters as the preimage of its `rcm`, which the BLAKE2b and reduction
-//! chips constrain. The circuit checks BLAKE2b either in segments of the same binary
-//! circuit as membership, or in gates.
+//! chips constrain. The Hinoki proof checks BLAKE2b in segments of the same binary
+//! circuit as membership. The Pallas layout, which checks BLAKE2b in gates, is also
+//! available for comparison and constraint tests.
 //! The chips assign through `halo2_gadgets::utilities::rigidity`, so that a test can
 //! replace one assigned value and check that the proof rejects it.
 //!
@@ -66,6 +67,7 @@
 //!   not constrained.
 //! - ZIP 2005 leaves the hash of the rehashed tree open. This model uses BLAKE3.
 //!
+//! The pinned proof uses Hinoki, enabled by `halo2_proofs/unstable-hinoki`.
 //! The Pallas circuit binds the leaf data to the note, and a segment of the binary
 //! circuit reads the leaf from its cells and assigns the root that its BLAKE3 path
 //! computes, which a gate compares with the public anchor.
@@ -129,6 +131,8 @@ mod membership;
 mod note;
 mod payment;
 mod prf_expand;
+#[cfg(test)]
+mod proof;
 #[cfg(test)]
 mod testing;
 mod tree;
@@ -792,8 +796,8 @@ impl Instance {
     }
 }
 
-/// Encode the full `ValueSum` without narrowing it. The balance gate enforces the
-/// signed `i64` range.
+/// Encode the full `ValueSum` without narrowing it. The public input shape
+/// and the balance gate both enforce the signed `i64` range.
 fn encode_balance(balance: ValueSum) -> Fp {
     let (magnitude, sign) = balance.magnitude_sign();
     match sign {
