@@ -75,6 +75,9 @@
 //!   check for repeats across the entire transaction and against spent nullifiers.
 //!
 //! The pinned proof uses Hinoki, enabled by `halo2_proofs/unstable-hinoki`.
+//! Every proof, in the tests and in the benchmark, uses one profile: compact
+//! masking for zero knowledge, the hash columns outside the arithmetic
+//! opening, and the masked fp64 bridge.
 //! The Pallas circuit binds the leaf data to the note, and a segment of the binary
 //! circuit reads the leaf from its cells and assigns the root that its BLAKE3 path
 //! computes, which a gate compares with the public anchor.

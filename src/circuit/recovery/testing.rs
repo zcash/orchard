@@ -164,9 +164,15 @@ impl fmt::Debug for RecoveryBenchmarkFixture {
 impl RecoveryBenchmarkFixture {
     /// Prepare the compiled key for the Recovery benchmark.
     pub fn build() -> Self {
+        Self::build_with_key(RecoveryKey::from_circuit)
+    }
+
+    fn build_with_key(
+        compile: impl FnOnce(&IronwoodJoinSplit<true>) -> Result<RecoveryKey, String>,
+    ) -> Self {
         let (circuit, instance) = join_split_fixture();
         let circuit = circuit.with_blake2b::<true>();
-        let key = RecoveryKey::from_circuit(&circuit).expect("compile Recovery for Hinoki");
+        let key = compile(&circuit).expect("compile Recovery for Hinoki");
         Self {
             circuit,
             key,
@@ -218,4 +224,30 @@ fn recovery_binds_public_inputs() {
         assert!(!key.verify_instances(&changed, &proof));
     }
     assert!(!fixture.decode_and_verify(&bytes[..bytes.len() - 1]));
+}
+
+#[test]
+fn recovery_binds_the_opening_profile() {
+    use super::proof::PROFILE;
+
+    // The same commitment geometry without the Johnson slacks, which samples more rows.
+    let unslacked = halo2_proofs::plonk::hinoki::OpeningProfile {
+        ladder: "beep-mask-pallas-compact:6-8",
+        ..PROFILE
+    };
+    let other = RecoveryBenchmarkFixture::build_with_key(|circuit| {
+        RecoveryKey::compile_for_test(circuit, unslacked)
+    });
+    let pinned = RecoveryBenchmarkFixture::build();
+    assert_eq!(other.packed_words(), pinned.packed_words());
+    // The pinned digest covers the opening parameters as well as the relation.
+    assert_ne!(other.key.key_digest(), pinned.key.key_digest());
+    let other_bytes = other.prove().unwrap().to_bytes();
+    let mut pinned_bytes = pinned.prove().unwrap().to_bytes();
+    assert!(other.decode_and_verify(&other_bytes));
+    assert!(pinned.decode_and_verify(&pinned_bytes));
+    assert!(!other.decode_and_verify(&pinned_bytes));
+    assert!(!pinned.decode_and_verify(&other_bytes));
+    *pinned_bytes.last_mut().unwrap() ^= 1;
+    assert!(!pinned.decode_and_verify(&pinned_bytes));
 }
