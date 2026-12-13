@@ -1414,6 +1414,9 @@ impl Proof {
 #[cfg(all(test, feature = "verifier-fingerprint"))]
 mod fingerprint;
 
+#[cfg(feature = "recovery-circuit")]
+mod recovery;
+
 #[cfg(test)]
 mod benchmark;
 
