@@ -194,7 +194,7 @@ fn instance_shape() -> InstanceShape {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::circuit::recovery::testing::join_split_fixture;
+    use crate::{circuit::recovery::testing::join_split_fixture, value::NoteValue};
     use ff::Field;
     use halo2_proofs::plonk::Circuit;
 
@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn signed_statement_has_exact_lengths_and_bounds() {
-        let (_, instance) = join_split_fixture();
+        let (_, mut instance) = join_split_fixture();
         let canonical = instance.to_halo2_instance();
         let shape = instance_shape();
         assert!(shape.accepts(&instance_refs(&canonical)));
@@ -299,12 +299,17 @@ mod tests {
             changed[BALANCE_COLUMN][BALANCE_ROW] = balance;
             assert!(shape.accepts(&instance_refs(&changed)));
         }
-        for balance in [
-            Fp::from(i64::MIN.unsigned_abs()),
-            -Fp::from(i64::MIN.unsigned_abs()) - Fp::ONE,
+        // A difference of note values can exceed the signed range on either side.
+        let limit = i64::MIN.unsigned_abs();
+        let positive = NoteValue::from_raw(limit) - NoteValue::ZERO;
+        let negative = NoteValue::ZERO - NoteValue::from_raw(limit + 1);
+        for (balance, expected) in [
+            (positive, Fp::from(limit)),
+            (negative, -Fp::from(limit + 1)),
         ] {
-            let mut changed = canonical.clone();
-            changed[BALANCE_COLUMN][BALANCE_ROW] = balance;
+            instance.value_balance = balance;
+            let changed = instance.to_halo2_instance();
+            assert_eq!(changed[BALANCE_COLUMN][BALANCE_ROW], expected);
             assert!(!shape.accepts(&instance_refs(&changed)));
         }
         for column in 0..INSTANCE_COLUMNS {
