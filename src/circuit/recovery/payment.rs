@@ -251,3 +251,185 @@ fn copy_or_zero(
         None => region.assign_advice_from_constant(|| "absent note", column, row, Fp::ZERO),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::encode_balance;
+    use super::super::proof::PROFILE;
+    use super::*;
+    use crate::value::{NoteValue, ValueSum};
+    use alloc::vec::Vec;
+    use ff::PrimeField;
+    use halo2_proofs::plonk::bitz::{InstanceShape, InstanceValue, Key};
+    use halo2_proofs::{
+        circuit::{SimpleFloorPlanner, Value},
+        dev::MockProver,
+        plonk::Circuit,
+    };
+
+    const ROW_LOG: u32 = 9;
+    const INPUT_AMOUNT: u64 = 9;
+    const OUTPUT_AMOUNT: u64 = 4;
+    /// Isolate this balance-only proof from the complete recovery transcript.
+    const BALANCE_TEST_DOMAIN: &[u8] = b"orchard/recovery/balance-test/v1";
+
+    #[derive(Clone)]
+    struct BalanceFixture {
+        inputs: Vec<Value<Fp>>,
+        outputs: Vec<Value<Fp>>,
+    }
+
+    impl BalanceFixture {
+        fn new(inputs: &[NoteValue], outputs: &[NoteValue]) -> Self {
+            let values = |values: &[NoteValue]| {
+                values
+                    .iter()
+                    .map(|v| Value::known(Fp::from(v.inner())))
+                    .collect()
+            };
+            Self {
+                inputs: values(inputs),
+                outputs: values(outputs),
+            }
+        }
+    }
+
+    impl Circuit<Fp> for BalanceFixture {
+        type Config = BalanceConfig;
+        type FloorPlanner = SimpleFloorPlanner;
+
+        fn without_witnesses(&self) -> Self {
+            Self {
+                inputs: vec![Value::unknown(); self.inputs.len()],
+                outputs: vec![Value::unknown(); self.outputs.len()],
+            }
+        }
+
+        fn configure(meta: &mut ConstraintSystem<Fp>) -> Self::Config {
+            let constants = meta.fixed_column();
+            meta.enable_constant(constants);
+            let balance = meta.instance_column();
+            BalanceConfig::configure(meta, balance)
+        }
+
+        fn synthesize(
+            &self,
+            config: Self::Config,
+            mut layouter: impl Layouter<Fp>,
+        ) -> Result<(), Error> {
+            let (inputs, outputs) = layouter.assign_region(
+                || "note value fixtures",
+                |mut region| {
+                    let mut assign = |column, values: &[Value<Fp>]| {
+                        values
+                            .iter()
+                            .enumerate()
+                            .map(|(row, &value)| region.witness(|| "value", column, row, || value))
+                            .collect::<Result<Vec<_>, _>>()
+                    };
+                    Ok((
+                        assign(config.input, &self.inputs)?,
+                        assign(config.output, &self.outputs)?,
+                    ))
+                },
+            )?;
+            config.enforce(layouter, &inputs, &outputs)
+        }
+    }
+
+    #[test]
+    fn proves_balance_with_an_independent_verifier_key() {
+        let input = NoteValue::from_raw(INPUT_AMOUNT);
+        let output = NoteValue::from_raw(OUTPUT_AMOUNT);
+        let fixture = BalanceFixture::new(&[input, input], &[output, output]);
+        let balance = ((input - output) + (input - output)).unwrap();
+        let instances = public_balance(balance);
+        let key_instances = public_balance(ValueSum::zero());
+        let empty_shape = BalanceFixture::new(&[NoteValue::ZERO; 2], &[NoteValue::ZERO; 2]);
+        let key_fixture = MockProver::run(ROW_LOG, &empty_shape, key_instances).unwrap();
+        key_fixture.assert_satisfied();
+        let key = Key::from_circuit_with_shape(
+            ROW_LOG,
+            &empty_shape,
+            BALANCE_TEST_DOMAIN,
+            InstanceShape::new([[InstanceValue::Signed(i64::BITS as u8)]]),
+            PROFILE,
+        )
+        .unwrap();
+        MockProver::run(ROW_LOG, &fixture, instances.clone()).unwrap();
+        let proof = key.prove_circuit(&fixture, &[&instances[0]]).unwrap();
+        assert!(key.verify(&[&instances[0]], &proof));
+        assert!(!key.verify(&[&public_balance(input - output)[0]], &proof));
+        let opposite = ((output - input) + (output - input)).unwrap();
+        assert!(!key.verify(&[&public_balance(opposite)[0]], &proof));
+    }
+
+    fn public_balance(balance: ValueSum) -> Vec<Vec<Fp>> {
+        vec![vec![encode_balance(balance)]]
+    }
+
+    #[test]
+    fn constrains_unsigned_values_and_public_balance() {
+        let value = NoteValue::from_raw(INPUT_AMOUNT);
+        let zero = NoteValue::ZERO;
+        for (inputs, outputs, balance) in [
+            (vec![value], vec![], value - zero),
+            (vec![], vec![value], zero - value),
+            (vec![value], vec![value], ValueSum::zero()),
+            (
+                vec![NoteValue::from_raw(i64::MAX as u64)],
+                vec![],
+                ValueSum::from_raw(i64::MAX),
+            ),
+            (
+                vec![],
+                vec![NoteValue::from_raw(SIGNED_BALANCE_OFFSET)],
+                ValueSum::from_raw(i64::MIN),
+            ),
+        ] {
+            let fixture = BalanceFixture::new(&inputs, &outputs);
+            MockProver::run(ROW_LOG, &fixture, public_balance(balance))
+                .unwrap()
+                .assert_satisfied();
+        }
+
+        let empty = BalanceFixture::new(&[], &[]);
+        let too_large = Fp::from_u128(1u128 << L_VALUE);
+        for invalid in [-Fp::ONE, too_large] {
+            let fixture = BalanceFixture {
+                inputs: vec![Value::known(invalid)],
+                outputs: vec![Value::known(invalid)],
+            };
+            assert!(
+                MockProver::run(ROW_LOG, &fixture, public_balance(ValueSum::zero()))
+                    .unwrap()
+                    .verify()
+                    .is_err()
+            );
+        }
+        assert!(
+            MockProver::run(ROW_LOG, &empty, public_balance(value - zero))
+                .unwrap()
+                .verify()
+                .is_err()
+        );
+        for (inputs, outputs, public) in [
+            (
+                vec![NoteValue::from_raw(SIGNED_BALANCE_OFFSET)],
+                vec![],
+                Fp::from(SIGNED_BALANCE_OFFSET),
+            ),
+            (
+                vec![],
+                vec![NoteValue::from_raw(SIGNED_BALANCE_OFFSET + 1)],
+                -Fp::from(SIGNED_BALANCE_OFFSET + 1),
+            ),
+        ] {
+            let fixture = BalanceFixture::new(&inputs, &outputs);
+            assert!(MockProver::run(ROW_LOG, &fixture, vec![vec![public]])
+                .unwrap()
+                .verify()
+                .is_err());
+        }
+    }
+}
