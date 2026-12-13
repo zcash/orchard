@@ -83,7 +83,7 @@ use crate::{
     constants::{fixed_bases::OrchardBaseFieldBases, OrchardCommitDomains, L_ORCHARD_BASE},
     keys::{Scope, SpendingKey},
     note::{ExtractedNoteCommitment, Note, Nullifier, RandomSeed, Rho},
-    value::{NoteValue, ValueSum},
+    value::{NoteValue, Sign, ValueSum},
 };
 use ff::{Field, PrimeField};
 use halo2_gadgets::{
@@ -782,12 +782,12 @@ impl Instance {
     }
 }
 
-/// Encode the signed public balance as a Pallas field element.
+/// Encode the full `ValueSum` without narrowing it. The balance gate enforces the
+/// signed `i64` range.
 fn encode_balance(balance: ValueSum) -> Fp {
-    let balance = i64::try_from(balance).expect("recovery balance must fit in i64");
-    if balance < 0 {
-        -Fp::from(balance.unsigned_abs())
-    } else {
-        Fp::from(balance as u64)
+    let (magnitude, sign) = balance.magnitude_sign();
+    match sign {
+        Sign::Positive => Fp::from(magnitude),
+        Sign::Negative => -Fp::from(magnitude),
     }
 }
