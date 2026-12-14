@@ -24,12 +24,13 @@ use super::{Cell, Fp, BALANCE_ROW};
 const WIDTH: usize = 3;
 const RATE: usize = 2;
 
-/// Region whose three cells are the input to Hinoki’s binary membership check.
+/// Region containing exactly the commitment and rho that Hinoki’s binary
+/// membership check hashes as the leaf.
 pub(super) const LEAF_REGION: &str = "BLAKE3 recovery leaf";
 
 #[derive(Clone)]
 pub(super) struct Config {
-    witness: Column<Advice>,
+    membership: Column<Advice>,
     poseidon: Pow5Config<Fp, WIDTH, RATE>,
     swap: CondSwapConfig,
     pub(super) balance: BalanceConfig,
@@ -37,9 +38,12 @@ pub(super) struct Config {
 
 impl Config {
     /// Configures the chips, including the signed balance in the instance column `balance`.
-    pub(super) fn configure(meta: &mut ConstraintSystem<Fp>, balance: Column<Instance>) -> Self {
-        let witness = meta.advice_column();
-        meta.enable_equality(witness);
+    /// The caller requires a binary binding for every cell of `membership`.
+    pub(super) fn configure(
+        meta: &mut ConstraintSystem<Fp>,
+        balance: Column<Instance>,
+        membership: Column<Advice>,
+    ) -> Self {
         let state = core::array::from_fn(|_| meta.advice_column());
         let partial_sbox = meta.advice_column();
         let rc_a = core::array::from_fn(|_| meta.fixed_column());
@@ -54,7 +58,7 @@ impl Config {
         let swap = CondSwapChip::configure(meta, swap_columns);
         let balance = BalanceConfig::configure(meta, balance);
         Self {
-            witness,
+            membership,
             poseidon,
             swap,
             balance,
@@ -90,20 +94,18 @@ impl Config {
         )
     }
 
-    /// Bind the canonical BLAKE3 leaf encoding and the value that enables membership.
+    /// Copy the leaf fields to the cells that the binary membership circuit binds.
     pub(super) fn bind_recovery_leaf(
         &self,
         mut layouter: impl Layouter<Fp>,
         cmx: &Cell,
         rho: &Cell,
-        value: &Cell,
     ) -> Result<(), Error> {
         layouter.assign_region(
             || LEAF_REGION,
             |mut region| {
-                cmx.copy_advice(|| "cmx", &mut region, self.witness, 0)?;
-                rho.copy_advice(|| "rho", &mut region, self.witness, 1)?;
-                value.copy_advice(|| "note value", &mut region, self.witness, 2)?;
+                cmx.copy_advice(|| "cmx", &mut region, self.membership, 0)?;
+                rho.copy_advice(|| "rho", &mut region, self.membership, 1)?;
                 Ok(())
             },
         )

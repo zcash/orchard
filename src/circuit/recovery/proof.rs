@@ -19,8 +19,10 @@ mod preimages;
 
 /// Preserve the domain of the original signed recovery transcript.
 const TRANSCRIPT_DOMAIN: &[u8] = b"zcash/ironwood-bitz-signed-recovery/native-pallas/v1";
-/// Pin the compiled relation, including the addresses and order of all binary bindings.
-const CIRCUIT_DIGEST: &[u8] =
+/// Pin everything that verification takes from the key: the transcript domain,
+/// the compiled relation with the addresses and order of all binary bindings,
+/// the witness grid, and the opening parameters.
+const KEY_DIGEST: &[u8] =
     include_bytes!("../../circuit_data/circuit_description_ironwood_recovery");
 /// The net value leaving the pool uses the complete signed i64 range.
 const BALANCE_BITS: u8 = i64::BITS as u8;
@@ -62,8 +64,8 @@ impl RecoveryKey {
         layout: layout::Layout,
     ) -> Result<Self, String> {
         let key = Self::compile_layout(circuit, layout, PROFILE)?;
-        if key.circuit_digest() != CIRCUIT_DIGEST {
-            return Err("compiled Recovery relation differs from the pinned digest".into());
+        if key.key_digest() != KEY_DIGEST {
+            return Err("compiled Recovery key differs from the pinned digest".into());
         }
         Ok(key)
     }
@@ -163,9 +165,9 @@ impl RecoveryKey {
         HinokiProof::from_bytes(&self.key, bytes)
     }
 
-    /// Return the compiled relation digest used by the pinned circuit description.
-    pub(super) fn circuit_digest(&self) -> [u8; 32] {
-        self.key.circuit_digest()
+    /// Return the digest of the complete key, which the pinned circuit description stores.
+    pub(super) fn key_digest(&self) -> [u8; 32] {
+        self.key.key_digest()
     }
 
     pub(super) fn opening_columns(&self) -> (usize, usize) {
@@ -242,8 +244,15 @@ mod tests {
         },
         value::{NoteValue, ValueSum},
     };
-    use ff::Field;
-    use halo2_proofs::plonk::{hinoki::BinaryCircuit, Circuit};
+    use ff::{Field, PrimeField};
+    use halo2_proofs::{
+        plonk::{
+            hinoki::{BinaryCircuit, CellAddress},
+            keygen_vk, Circuit, Error,
+        },
+        poly::commitment::Params,
+    };
+    use pasta_curves::vesta;
 
     #[test]
     fn rejects_a_valid_raw_proof_with_a_repeated_nullifier() {
@@ -320,8 +329,66 @@ mod tests {
         layout.roots.swap(0, 1);
         assert_eq!(
             RecoveryKey::from_layout(&circuit, layout).unwrap_err(),
-            "compiled Recovery relation differs from the pinned digest"
+            "compiled Recovery key differs from the pinned digest"
         );
+    }
+
+    #[test]
+    fn rejects_a_key_that_omits_a_membership_binding() {
+        let circuit = join_split_fixture()
+            .0
+            .with_blake2b::<true>()
+            .without_witnesses();
+        let layout = layout::Layout::from_circuit(&circuit).unwrap();
+        let leaves = layout.leaves.iter().flatten();
+        let roots = layout.roots.iter().flatten();
+        let cells: Vec<_> = leaves
+            .map(|&cell| (cell, Fp::NUM_BITS as usize))
+            .chain(roots.map(|&cell| (cell, ROOT_LIMB_BYTES * u8::BITS as usize)))
+            .collect();
+        // Halo 2 checks that each cell is bound, and the pinned digest fixes the
+        // wires. Free bits can therefore stand in for the two paths here.
+        let compile = |cells: &[(CellAddress, usize)]| {
+            let mut binary = BinaryCircuitBuilder::new()
+                .with_constant_folding()
+                .with_word_additions(0, RECOVERY_HASH_WORD_BUDGETS[1]);
+            for &(cell, bits) in cells {
+                let wires: Vec<_> = (0..bits).map(|_| binary.input().unwrap()).collect();
+                binary.bind(cell, &wires).unwrap();
+            }
+            for hash in &layout.hashes {
+                hash.bind(&mut binary).unwrap();
+            }
+            HinokiKey::from_circuit_with_separated_binary(
+                ROW_LOG,
+                &circuit,
+                TRANSCRIPT_DOMAIN,
+                Some(instance_shape()),
+                binary.build(),
+                PROFILE,
+            )
+        };
+        assert!(compile(&cells).is_ok());
+        // Halo 2 requires a binding for every leaf and root cell, so that no key
+        // leaves a leaf or a root for the prover to choose.
+        for omitted in 0..cells.len() {
+            let mut cells = cells.clone();
+            cells.remove(omitted);
+            assert!(compile(&cells).is_err(), "without cell {omitted}");
+        }
+        assert!(compile(&[]).is_err());
+    }
+
+    #[test]
+    fn native_key_generation_rejects_the_circuit() {
+        // The Pallas layout checks BLAKE2b in its gates, but membership remains
+        // with the binary circuit, which the native backend does not have.
+        let (circuit, _) = join_split_fixture();
+        let params = Params::<vesta::Affine>::new(ROW_LOG);
+        assert!(matches!(
+            keygen_vk(&params, &circuit),
+            Err(Error::BinaryBindingRequired)
+        ));
     }
 
     #[test]

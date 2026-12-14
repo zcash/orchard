@@ -8,7 +8,7 @@ use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
 use halo2_gadgets::blake2b::binary::{CapturedHash, CapturedHashes};
 use halo2_proofs::plonk::{
-    hinoki::{CellAddress, CircuitLayout},
+    hinoki::{advice_column_index, CellAddress, CircuitLayout},
     ConstraintSystem,
 };
 
@@ -18,8 +18,8 @@ use super::super::{
 };
 use super::preimages;
 
-/// Each membership boundary binds the commitment, rho, and note value.
-pub(super) const LEAF_FIELDS: usize = 3;
+/// Each membership leaf hashes the commitment and rho.
+pub(super) const LEAF_FIELDS: usize = 2;
 
 #[derive(Debug)]
 pub(super) struct Layout {
@@ -40,7 +40,7 @@ impl Layout {
             .map(CapturedHashes::new);
         let mut leaves = BTreeMap::<_, Vec<CellAddress>>::new();
         let mut roots = BTreeMap::<_, Vec<CellAddress>>::new();
-        CircuitLayout::from_circuit(ROW_LOG, circuit, |region, name, cell| {
+        let synthesized = CircuitLayout::from_circuit(ROW_LOG, circuit, |region, name, cell| {
             if name == LEAF_REGION {
                 leaves.entry(region).or_default().push(cell);
             } else if name == ROOT_REGION {
@@ -51,20 +51,28 @@ impl Layout {
             }
         })
         .map_err(|error| format!("recovery layout synthesis: {error:?}"))?;
+        // Key generation looks for missing bindings only where the circuit requires them.
+        if synthesized
+            .binary_binding_context(config.membership)
+            .is_none()
+        {
+            return Err("recovery membership cells do not require binary bindings".into());
+        }
+        let membership = advice_column_index(config.membership);
 
-        let leaves = leaves
+        let leaves: [[CellAddress; LEAF_FIELDS]; NOTES] = leaves
             .into_values()
             .map(|mut cells| {
                 cells.sort_unstable_by_key(|&(_, row)| row);
                 cells
                     .try_into()
-                    .map_err(|_| String::from("expected cmx, rho, and value in each recovery leaf"))
+                    .map_err(|_| String::from("expected cmx and rho in each recovery leaf"))
             })
             .collect::<Result<Vec<_>, _>>()?
             .try_into()
             .map_err(|_| String::from("expected one recovery leaf per input"))?;
 
-        let roots = roots
+        let roots: [[CellAddress; ROOT_LIMBS]; NOTES] = roots
             .into_values()
             .map(|mut cells| {
                 cells.sort_unstable_by_key(|&(_, row)| row);
@@ -75,6 +83,14 @@ impl Layout {
             .collect::<Result<Vec<_>, _>>()?
             .try_into()
             .map_err(|_| String::from("expected one recovery root per input"))?;
+        if leaves
+            .iter()
+            .flatten()
+            .chain(roots.iter().flatten())
+            .any(|&(column, _)| column != membership)
+        {
+            return Err("recovery leaf or root cell outside the membership column".into());
+        }
 
         let hashes = match hashes {
             Some(hashes) => {

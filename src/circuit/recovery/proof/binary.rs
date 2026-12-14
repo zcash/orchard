@@ -20,8 +20,6 @@ use super::super::{
 };
 use super::layout::LEAF_FIELDS;
 
-/// The leaf hashes the commitment and rho; its final field is only the note value.
-const LEAF_COORDINATES: usize = LEAF_FIELDS - 1;
 /// Bit width of a serialized Pasta field element, including its unused high bit.
 const FIELD_BITS: usize = FIELD_BYTES * u8::BITS as usize;
 /// Canonical Pasta field encodings use 255 bits; the final encoding bit is zero.
@@ -43,9 +41,9 @@ pub(super) struct Recipe {
 /// Bind both membership paths to the field circuit, and add every delegated hash,
 /// which the BLAKE2b gadget binds to the cells that it captured.
 ///
-/// The value cell is intentionally not used here: the field circuit decides
-/// whether to compare each computed root with the public anchor. Both limbs of
-/// every computed root are bound even when that membership check is disabled.
+/// The field circuit decides from the note value whether to compare each
+/// computed root with the public anchor. Both limbs of every computed root
+/// are bound even when that membership check is disabled.
 pub(super) fn compile(
     circuit: BinaryCircuitBuilder,
     leaves: [[CellAddress; LEAF_FIELDS]; NOTES],
@@ -68,8 +66,8 @@ pub(super) fn compile(
     let mut builder = Builder {
         circuit: circuit.with_word_additions(0, membership_budget),
     };
-    for ([cmx, rho, _], roots) in leaves.into_iter().zip(roots) {
-        let digest = builder.path([cmx, rho])?;
+    for (leaf, roots) in leaves.into_iter().zip(roots) {
+        let digest = builder.path(leaf)?;
         let digest: Vec<_> = digest.into_iter().flatten().collect();
         for (cell, bits) in roots.into_iter().zip(digest.chunks_exact(ROOT_LIMB_BITS)) {
             builder.circuit.bind(cell, bits)?;
@@ -178,7 +176,7 @@ impl Builder {
 
     fn path(
         &mut self,
-        leaf_cells: [CellAddress; LEAF_COORDINATES],
+        leaf_cells: [CellAddress; LEAF_FIELDS],
     ) -> Result<[Word; CV_WORDS], &'static str> {
         assert_eq!(FIELD_BITS, CANONICAL_BITS + 1);
         let mut leaf = Vec::with_capacity(blake3::BLOCK_LEN * u8::BITS as usize);
@@ -234,7 +232,7 @@ mod tests {
 
         #[test]
         fn membership_matches_native_and_rejects_noncanonical_leaves(
-            fields in any::<[[[u8; UNIFORM_FIELD_BYTES]; LEAF_COORDINATES]; NOTES]>(),
+            fields in any::<[[[u8; UNIFORM_FIELD_BYTES]; LEAF_FIELDS]; NOTES]>(),
             siblings in any::<[[[u8; blake3::OUT_LEN]; DEPTH]; NOTES]>(),
             positions in any::<[u32; NOTES]>(),
         ) {
@@ -252,7 +250,7 @@ mod tests {
             let mut builder = Builder { circuit: BinaryCircuitBuilder::new() };
             let mut root_slots = Vec::new();
             for note in 0..NOTES {
-                let cells = array::from_fn(|coordinate| (LEAF_COLUMN, note * LEAF_COORDINATES + coordinate));
+                let cells = array::from_fn(|coordinate| (LEAF_COLUMN, note * LEAF_FIELDS + coordinate));
                 let root = builder.path(cells).unwrap();
                 let root: Vec<_> = root.into_iter().flatten().collect();
                 for (limb, bits) in root.chunks_exact(ROOT_LIMB_BITS).enumerate() {
@@ -262,7 +260,7 @@ mod tests {
             }
             let circuit = builder.circuit.build();
             let recipe = Recipe { input_count: circuit.input_count(), hash_bytes: Vec::new() };
-            let expected_inputs = NOTES * (LEAF_COORDINATES * CANONICAL_BITS + DEPTH * (1 + blake3::OUT_LEN * u8::BITS as usize));
+            let expected_inputs = NOTES * (LEAF_FIELDS * CANONICAL_BITS + DEPTH * (1 + blake3::OUT_LEN * u8::BITS as usize));
             prop_assert_eq!(circuit.input_count(), expected_inputs);
             let inputs = recipe.witness_inputs(&paths, &[]).unwrap();
             let bits = circuit.evaluate(&inputs).unwrap();
@@ -273,7 +271,7 @@ mod tests {
             }
             prop_assert!(circuit.evaluate(&inputs[..inputs.len() - 1]).is_err());
 
-            for coordinate in 0..LEAF_COORDINATES {
+            for coordinate in 0..LEAF_FIELDS {
                 let mut invalid = paths.clone();
                 let high_byte = (coordinate + 1) * FIELD_BYTES - 1;
                 invalid[0].leaf[high_byte] |= 1 << (u8::BITS - 1);

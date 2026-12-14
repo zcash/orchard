@@ -38,11 +38,13 @@ impl Circuit<Fp> for RootFixture {
     fn configure(meta: &mut ConstraintSystem<Fp>) -> Self::Config {
         let primary = meta.instance_column();
         meta.enable_equality(primary);
+        let computed = meta.advice_column();
+        meta.enable_equality(computed);
         let columns = core::array::from_fn(|_| meta.advice_column());
         for column in columns {
             meta.enable_equality(column);
         }
-        RootConfig::configure(meta, primary, columns)
+        RootConfig::configure(meta, primary, computed, columns)
     }
 
     fn synthesize(

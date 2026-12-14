@@ -73,8 +73,9 @@
 //! masking for zero knowledge, the hash columns outside the arithmetic
 //! opening, and the masked fp64 bridge.
 //! The Pallas circuit binds the leaf data to the note and exposes it to the
-//! backend, which proves both BLAKE3 paths against the public anchor. The
-//! module is compiled only with the experimental
+//! backend, which proves both BLAKE3 paths against the public anchor. Key
+//! generation rejects a binary circuit that leaves a leaf or root cell unbound.
+//! The module is compiled only with the experimental
 //! `recovery-circuit` feature. Its tests synthesize the circuit many times over, so run
 //! them in release mode:
 //!
@@ -190,6 +191,8 @@ const ROOT_REGION: &str = "BLAKE3 recovery root";
 struct Config {
     primary: Column<InstanceColumn>,
     advices: [Column<Advice>; sinsemilla::K],
+    /// The leaf and root cells of both paths, which only the binary circuit constrains.
+    membership: Column<Advice>,
     input_hashes: [Blake2bConfig; NOTES],
     output_hashes: [Blake2bConfig; NOTES],
     reduction: ReductionConfig,
@@ -223,7 +226,18 @@ impl Config {
             meta.enable_equality(advice);
         }
 
-        let root = RootConfig::configure(meta, primary, [advices[0], advices[1], advices[2]]);
+        // No gate hashes a leaf or computes a root. Key generation fails unless
+        // the binary circuit binds every cell of this column.
+        let membership = meta.advice_column();
+        meta.enable_equality(membership);
+        meta.require_binary_binding(membership);
+
+        let root = RootConfig::configure(
+            meta,
+            primary,
+            membership,
+            [advices[0], advices[1], advices[2]],
+        );
 
         let first_hash = Blake2bConfig::configure(meta);
         let first_hash = if BINARY_BLAKE2B {
@@ -238,12 +252,13 @@ impl Config {
         Self {
             primary,
             advices,
+            membership,
             input_hashes: [first_hash, second_hash],
             output_hashes,
             reduction: ReductionConfig::configure(meta),
             curve: CompleteCurveConfig::configure(meta, advices),
             add_config: AddChip::configure(meta, advices[7], advices[8], advices[6]),
-            payment: PaymentConfig::configure(meta, balance),
+            payment: PaymentConfig::configure(meta, balance, membership),
             root,
         }
     }
@@ -257,6 +272,8 @@ impl Config {
 #[derive(Clone)]
 struct RootConfig {
     primary: Column<InstanceColumn>,
+    /// Holds each computed root, in the column that requires binary bindings.
+    computed: Column<Advice>,
     value: Column<Advice>,
     root: Column<Advice>,
     anchor: Column<Advice>,
@@ -267,6 +284,7 @@ impl RootConfig {
     fn configure(
         meta: &mut ConstraintSystem<Fp>,
         primary: Column<InstanceColumn>,
+        computed: Column<Advice>,
         [value, root, anchor]: [Column<Advice>; 3],
     ) -> Self {
         let equality = meta.selector();
@@ -279,6 +297,7 @@ impl RootConfig {
         });
         Self {
             primary,
+            computed,
             value,
             root,
             anchor,
@@ -311,7 +330,7 @@ impl RootConfig {
                 root.iter()
                     .enumerate()
                     .map(|(limb, value)| {
-                        region.witness(|| "computed root limb", self.root, limb, || *value)
+                        region.witness(|| "computed root limb", self.computed, limb, || *value)
                     })
                     .collect::<Result<Vec<_>, _>>()
                     .map(|cells| cells.try_into().expect("both root limbs"))
@@ -541,7 +560,6 @@ impl InputNote {
             layouter.namespace(|| "recovery leaf"),
             &commitment.x(),
             &rho,
-            &value,
         )?;
         config.root.bind(
             layouter.namespace(|| "recovery root"),

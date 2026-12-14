@@ -246,6 +246,8 @@ fn recovery_binds_the_opening_profile() {
     });
     let pinned = RecoveryBenchmarkFixture::build();
     assert_eq!(other.packed_words(), pinned.packed_words());
+    // The pinned digest covers the opening parameters as well as the relation.
+    assert_ne!(other.key.key_digest(), pinned.key.key_digest());
     let other_bytes = other.prove().unwrap().to_bytes();
     let mut pinned_bytes = pinned.prove().unwrap().to_bytes();
     assert!(other.decode_and_verify(&other_bytes));

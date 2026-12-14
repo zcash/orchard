@@ -1,4 +1,4 @@
-//! Pinned circuit digest and Hinoki recovery proof.
+//! Pinned key digest and Hinoki recovery proof.
 
 use alloc::{vec, vec::Vec};
 use std::{fs, println, time::Instant};
@@ -35,7 +35,7 @@ fn stored_join_split_proof_verifies() {
         assert!(key.verify_instances(&instances, &proof));
         println!("join_split verification_ms={}", start.elapsed().as_millis());
 
-        fs::write(DESCRIPTION_PATH, key.circuit_digest()).expect("write the circuit digest");
+        fs::write(DESCRIPTION_PATH, key.key_digest()).expect("write the key digest");
         let bytes = proof.to_bytes();
         let mut case = anchor.to_vec();
         for field in instances.iter().flatten() {
@@ -49,13 +49,13 @@ fn stored_join_split_proof_verifies() {
     drop(fixture);
     let key = RecoveryKey::from_circuit(&circuit).unwrap();
     assert_eq!(
-        key.circuit_digest().as_slice(),
+        key.key_digest().as_slice(),
         include_bytes!("../../../circuit_data/circuit_description_ironwood_recovery"),
-        "pinned circuit changed",
+        "pinned key changed",
     );
     // A verifier compiles the same key without any witness.
     let verifier_key = RecoveryKey::from_circuit(&circuit.without_witnesses()).unwrap();
-    assert_eq!(verifier_key.circuit_digest(), key.circuit_digest());
+    assert_eq!(verifier_key.key_digest(), key.key_digest());
     let case =
         include_bytes!("../../../circuit_data/circuit_proof_test_case_ironwood_recovery.bin");
     let (stored_anchor, case) = case.split_at(anchor.len());
