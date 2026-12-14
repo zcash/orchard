@@ -41,14 +41,17 @@
 //! on discrete logarithms being hard to find, so each incomplete addition needs an
 //! argument that it cannot reach an exceptional case:
 //!
-//! - Sinsemilla adds incompletely, and requires distinct x-coordinates in each
-//!   addition, so an exceptional input has no satisfying witness.
+//! - Each step of `SinsemillaHashToPoint` requires distinct x-coordinates in
+//!   both incomplete additions. A hash that is undefined has no witness.
 //! - A fixed-base multiplication adds offset multiples, which cannot be exceptional,
 //!   in each window but the last, which adds completely.
 //! - `[ivk] g_d` uses the variable-base multiplication of the Action circuit, whose
 //!   incomplete additions the range of the scalar keeps from exceptional cases.
-//! - Every other addition is complete, including the blinding of a Sinsemilla hash
-//!   by `[r] R`.
+//! - Every other addition is complete. In particular, [SinsemillaCommit] adds
+//!   `[r] R` to the hash by the group law, as in native Orchard. This covers
+//!   doubling and cancellation without a discrete-log assumption. The
+//!   [JoinSplit cost model] assumes a distinct-x check here too, which would
+//!   exclude these defined commitments.
 //!
 //! A note also enters as the preimage of its `rcm`, which the BLAKE2b and reduction
 //! chips constrain. The Hinoki proof checks BLAKE2b in the same binary trace as
@@ -83,7 +86,9 @@
 //! cargo test --release --features recovery-circuit circuit::recovery
 //! ```
 //!
-//! [IronwoodJoinSplit]: https://zcash.github.io/pqzcash/statements/ironwood-joinsplit.html
+//! [IronwoodJoinSplit]: https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/ironwood-joinsplit.html
+//! [JoinSplit cost model]: https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/ironwood-joinsplit.html#elliptic-curve-operations
+//! [SinsemillaCommit]: https://zips.z.cash/protocol/protocol.pdf#concretesinsemillacommit
 //! [ZIP 2005]: https://zips.z.cash/zip-2005
 
 use alloc::{vec, vec::Vec};
