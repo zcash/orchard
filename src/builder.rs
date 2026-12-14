@@ -425,20 +425,22 @@ impl SpendInfo {
         }
     }
 
-    fn has_matching_anchor(&self, anchor: &Anchor) -> bool {
+    /// Returns whether this spend may appear in a bundle with the given anchor, where
+    /// `None` is a deferred anchor (ZIP 374).
+    fn has_matching_anchor(&self, anchor: Option<&Anchor>) -> bool {
         if self.note.value() == NoteValue::ZERO {
             true
         } else {
-            match &self.merkle_path {
-                // An unwitnessed spend (deferred anchor, ZIP 374) defers this check to
-                // the PCZT Prover role, which performs it once the real anchor and
-                // witness are installed; within this crate such a spend only ever
-                // coexists with the placeholder anchor of a deferred-anchor builder.
-                None => true,
-                Some(path) => {
+            match (&self.merkle_path, anchor) {
+                // An unwitnessed spend defers this check to the PCZT Prover role, which
+                // performs it once the anchor and witness are installed.
+                (None, _) => true,
+                (Some(path), Some(anchor)) => {
                     let cm = self.note.commitment();
                     &path.root(cm.into()) == anchor
                 }
+                // A witnessed spend cannot match a deferred anchor.
+                (Some(_), None) => false,
             }
         }
     }
@@ -847,8 +849,7 @@ enum BuilderAnchor {
     /// Fixed at build time: every non-dummy spend is added with a witness rooting to it.
     Fixed(Anchor),
     /// Deferred to proving time (ZIP 374): spends are added without witnesses, and the
-    /// built PCZT bundle reports the deferral, carrying the empty-tree root purely as a
-    /// placeholder for its (required) `anchor` field.
+    /// built PCZT bundle has no anchor.
     Deferred,
 }
 
@@ -895,9 +896,8 @@ impl Builder {
     /// Constructs a new empty builder whose bundle anchor — and with it every real
     /// spend's Merkle witness — is DEFERRED to proving time, per [ZIP 374].
     ///
-    /// The bundle's `anchor` field carries the empty-tree root purely as a placeholder
-    /// ([`crate::pczt::Bundle::anchor_deferred`] reports the deferral, so a PCZT
-    /// serializer emits the anchor as ABSENT), and spends are added WITHOUT witnesses via
+    /// The PCZT bundle has no anchor ([`crate::pczt::Bundle::anchor`] is `None`), and
+    /// spends are added WITHOUT witnesses via
     /// [`Self::add_spend_unwitnessed`]; the real anchor and witnesses are installed
     /// through the PCZT Updater role after signing and before proving, where the
     /// witness-to-anchor consistency check that an anchored builder performs per spend is
@@ -974,18 +974,18 @@ impl Builder {
         note: Note,
         merkle_path: MerklePath,
     ) -> Result<(), SpendError> {
+        if !self.flags.spends_enabled() {
+            return Err(SpendError::SpendsDisabled);
+        }
         let anchor = match &self.anchor {
             BuilderAnchor::Fixed(anchor) => anchor,
             BuilderAnchor::Deferred => return Err(SpendError::AnchorDeferred),
         };
-        if !self.flags.spends_enabled() {
-            return Err(SpendError::SpendsDisabled);
-        }
 
         let spend = SpendInfo::new(fvk, note, merkle_path).ok_or(SpendError::FvkMismatch)?;
 
         // Consistency check: all anchors must be equal.
-        if !spend.has_matching_anchor(anchor) {
+        if !spend.has_matching_anchor(Some(anchor)) {
             return Err(SpendError::AnchorMismatch);
         }
 
@@ -1007,11 +1007,11 @@ impl Builder {
         fvk: FullViewingKey,
         note: Note,
     ) -> Result<(), SpendError> {
-        if !matches!(self.anchor, BuilderAnchor::Deferred) {
-            return Err(SpendError::WitnessRequired);
-        }
         if !self.flags.spends_enabled() {
             return Err(SpendError::SpendsDisabled);
+        }
+        if !matches!(self.anchor, BuilderAnchor::Deferred) {
+            return Err(SpendError::WitnessRequired);
         }
 
         let spend = SpendInfo::unwitnessed(fvk, note).ok_or(SpendError::FvkMismatch)?;
@@ -1183,12 +1183,9 @@ impl Builder {
         self,
         rng: impl Rng,
     ) -> Result<(crate::pczt::Bundle, BundleMetadata), BuildError> {
-        // The PCZT bundle's `anchor` field is required (public API), so a deferred-anchor
-        // bundle carries the empty-tree root purely as a placeholder alongside the
-        // deferral flag; a PCZT serializer emits the anchor as absent.
-        let (anchor, anchor_deferred) = match self.anchor {
-            BuilderAnchor::Fixed(anchor) => (anchor, false),
-            BuilderAnchor::Deferred => (Anchor::empty_tree(), true),
+        let anchor = match self.anchor {
+            BuilderAnchor::Fixed(anchor) => Some(anchor),
+            BuilderAnchor::Deferred => None,
         };
         let bundle_version = self.bundle_version;
         build_bundle(
@@ -1214,7 +1211,6 @@ impl Builder {
                         bundle_version,
                         value_sum,
                         anchor,
-                        anchor_deferred,
                         zkproof: None,
                         bsk: None,
                     },
@@ -1253,7 +1249,7 @@ pub fn bundle<V: TryFrom<i64>>(
         rng,
         bundle_version,
         flags,
-        anchor,
+        Some(anchor),
         bundle_type,
         spends,
         outputs,
@@ -1334,7 +1330,7 @@ fn build_bundle<B, R: Rng>(
     mut rng: R,
     bundle_version: BundleVersion,
     flags: Flags,
-    anchor: Anchor,
+    anchor: Option<Anchor>,
     bundle_type: BundleType,
     spends: Vec<SpendInfo>,
     outputs: Vec<OutputInfo>,
@@ -1360,7 +1356,7 @@ fn build_bundle<B, R: Rng>(
     }
 
     for spend in &spends {
-        if !spend.has_matching_anchor(&anchor) {
+        if !spend.has_matching_anchor(anchor.as_ref()) {
             return Err(BuildError::AnchorMismatch);
         }
     }
@@ -2282,7 +2278,7 @@ mod tests {
         },
         note::{NoteVersion, Nullifier, Rho},
         note_encryption::OrchardDomain,
-        pczt::{ProverError, VerifyError},
+        pczt::{ProverError, TxExtractorError, UpdaterError, VerifyError},
         tree::{MerklePath, EMPTY_ROOTS},
         value::NoteValue,
         Address, Anchor, Note,
@@ -2374,14 +2370,12 @@ mod tests {
                 )
                 .unwrap();
 
-            // The built PCZT bundle reports the deferral, carries the empty-tree root purely
-            // as a placeholder, and emits NO witness for the real spend; the padding dummy
-            // keeps its (arbitrary) witness, which the prover requires and the
-            // witness-to-anchor check exempts.
+            // The built PCZT bundle has no anchor and emits NO witness for the real spend;
+            // the padding dummy keeps its (arbitrary) witness, which the prover requires
+            // and the witness-to-anchor check exempts.
             let mut build_rng = StdRng::from_seed(build_seed);
             let (pczt_bundle, meta) = builder.build_for_pczt(&mut build_rng).unwrap();
-            prop_assert!(pczt_bundle.anchor_deferred);
-            prop_assert_eq!(pczt_bundle.anchor, Anchor::empty_tree());
+            prop_assert_eq!(pczt_bundle.anchor, None);
             let spend_index = meta.spend_action_index(0).unwrap();
             prop_assert_eq!(pczt_bundle.actions.len(), 2);
             for (i, action) in pczt_bundle.actions.iter().enumerate() {
@@ -2404,6 +2398,235 @@ mod tests {
                 anchored.add_spend_unwitnessed(fvk, note2),
                 Err(SpendError::WitnessRequired)
             );
+        }
+    }
+
+    /// The value of the note spent by the deferred-anchor fixtures below; any non-zero value
+    /// works, as a zero-valued spend is exempt from the witness-to-anchor check.
+    const DEFERRED_SPEND_VALUE: u64 = 10_000;
+
+    /// Builds, for a PCZT, a deferred-anchor bundle spending `note` (owned by `sk`) back to
+    /// its owner, returning the bundle and the index of the real spend's action.
+    fn build_deferred(
+        sk: &SpendingKey,
+        note: Note,
+        mut builder: Builder,
+        build_seed: [u8; 32],
+    ) -> (crate::pczt::Bundle, usize) {
+        let fvk = FullViewingKey::from(sk);
+        let recipient = fvk.address_at(0u32, Scope::External);
+        builder.add_spend_unwitnessed(fvk.clone(), note).unwrap();
+        let ovk = None;
+        let value = note.value();
+        let memo = [0u8; 512];
+        builder
+            .add_change_output(fvk, ovk, recipient, value, memo)
+            .unwrap();
+        let (bundle, meta) = builder
+            .build_for_pczt(StdRng::from_seed(build_seed))
+            .unwrap();
+        (bundle, meta.spend_action_index(0).unwrap())
+    }
+
+    proptest! {
+        /// Parsing a bundle without an anchor keeps it deferred across a serialization
+        /// round trip; parsing one with an anchor fixes it.
+        #[test]
+        fn parse_keeps_an_absent_anchor_deferred(
+            (sk, note, _merkle_path, anchor) in testing::arb_spendable_note(
+                NoteValue::from_raw(DEFERRED_SPEND_VALUE),
+                BundleVersion::orchard_v3().note_version(),
+            ),
+            builder in testing::arb_deferred_anchor_builder(),
+            build_seed in any::<[u8; 32]>(),
+            wire_anchor_present in any::<bool>(),
+        ) {
+            let (bundle, _) = build_deferred(&sk, note, builder, build_seed);
+            let flags = bundle.flag_byte();
+            let bundle_version = BundleVersion::orchard_v3();
+            // The change output returns the whole spent value, so the bundle balances to zero.
+            let value_sum = (0, false);
+            let wire_anchor = wire_anchor_present.then(|| anchor.to_bytes());
+            let zkproof = None;
+            let bsk = None;
+            let parsed = crate::pczt::Bundle::parse(
+                bundle.actions,
+                flags,
+                bundle_version,
+                value_sum,
+                wire_anchor,
+                zkproof,
+                bsk,
+            )
+            .unwrap();
+
+            prop_assert_eq!(parsed.anchor, wire_anchor_present.then_some(anchor));
+        }
+    }
+
+    proptest! {
+        /// The Updater installs the anchor once, and only before proving: a second call, a
+        /// call on a bundle whose anchor was fixed at construction, and a call on a proven
+        /// bundle are refused, leaving the anchor unchanged.
+        #[test]
+        fn set_anchor_refuses_a_fixed_or_proven_anchor(
+            (sk, note, merkle_path, anchor) in testing::arb_spendable_note(
+                NoteValue::from_raw(DEFERRED_SPEND_VALUE),
+                BundleVersion::orchard_v3().note_version(),
+            ),
+            builder in testing::arb_deferred_anchor_builder(),
+            second_builder in testing::arb_deferred_anchor_builder(),
+            build_seed in any::<[u8; 32]>(),
+        ) {
+            let other_anchor = Anchor::empty_tree();
+
+            let (mut installed, _) = build_deferred(&sk, note, builder, build_seed);
+            installed.update_with(|mut u| u.set_anchor(anchor)).unwrap();
+            prop_assert!(matches!(
+                installed.update_with(|mut u| u.set_anchor(other_anchor)),
+                Err(UpdaterError::AnchorNotDeferred)
+            ));
+            prop_assert_eq!(installed.anchor, Some(anchor));
+
+            let (mut proven, _) = build_deferred(&sk, note, second_builder, build_seed);
+            proven.zkproof = Some(crate::Proof::new(vec![]));
+            prop_assert!(matches!(
+                proven.update_with(|mut u| u.set_anchor(anchor)),
+                Err(UpdaterError::AlreadyProven)
+            ));
+            prop_assert_eq!(proven.anchor, None);
+
+            let fvk = FullViewingKey::from(&sk);
+            let bundle_version = BundleVersion::orchard_v3();
+            let mut anchored = Builder::new(
+                BundleType::DEFAULT,
+                bundle_version,
+                bundle_version.default_flags(),
+                anchor,
+            )
+            .unwrap();
+            anchored.add_spend(fvk, note, merkle_path).unwrap();
+            let (mut anchored, _) = anchored
+                .build_for_pczt(StdRng::from_seed(build_seed))
+                .unwrap();
+            prop_assert!(matches!(
+                anchored.update_with(|mut u| u.set_anchor(other_anchor)),
+                Err(UpdaterError::AnchorNotDeferred)
+            ));
+            prop_assert_eq!(anchored.anchor, Some(anchor));
+        }
+    }
+
+    proptest! {
+        // Each case that matches the anchor creates a real proof.
+        #![proptest_config(ProptestConfig::with_cases(8))]
+
+        /// Once the anchor and witness are installed, the Prover proves the spend if the
+        /// witness roots the note to the anchor, and otherwise refuses it before proving,
+        /// leaving the bundle without a proof.
+        #[test]
+        fn create_proof_checks_the_witness_against_the_anchor(
+            (sk, note, merkle_path, anchor) in testing::arb_spendable_note(
+                NoteValue::from_raw(DEFERRED_SPEND_VALUE),
+                BundleVersion::orchard_v3().note_version(),
+            ),
+            builder in testing::arb_deferred_anchor_builder(),
+            build_seed in any::<[u8; 32]>(),
+            anchor_matches in any::<bool>(),
+        ) {
+            let pk = crate::cached_test_keys(OrchardCircuitVersion::PostNu6_3).proving_key();
+            let (mut bundle, spend_index) = build_deferred(&sk, note, builder, build_seed);
+            let installed = if anchor_matches { anchor } else { Anchor::empty_tree() };
+            bundle
+                .update_with(|mut u| {
+                    u.set_anchor(installed)?;
+                    u.update_action_with(spend_index, |mut a| {
+                        a.set_spend_witness(merkle_path);
+                        Ok(())
+                    })
+                })
+                .unwrap();
+
+            let result = bundle.create_proof(pk, StdRng::from_seed(build_seed));
+            if anchor_matches {
+                prop_assert!(result.is_ok());
+                prop_assert!(bundle.zkproof.is_some());
+            } else {
+                prop_assert!(matches!(result, Err(ProverError::WitnessAnchorMismatch)));
+                prop_assert!(bundle.zkproof.is_none());
+            }
+        }
+    }
+
+    proptest! {
+        /// A builder with spends disabled refuses every spend with `SpendsDisabled`,
+        /// before checking the spend's witness against the anchor or the builder's
+        /// deferral.
+        #[test]
+        fn spends_disabled_is_checked_before_the_anchor(
+            (sk, note, merkle_path, _anchor) in testing::arb_spendable_note(
+                NoteValue::from_raw(DEFERRED_SPEND_VALUE),
+                BundleVersion::ironwood_v3().note_version(),
+            ),
+        ) {
+            let fvk = FullViewingKey::from(&sk);
+            let bundle_version = BundleVersion::ironwood_v3();
+
+            // The empty-tree anchor differs from the note's, so an anchor check would fail.
+            let mut anchored = Builder::new(
+                BundleType::DEFAULT,
+                bundle_version,
+                Flags::SPENDS_DISABLED,
+                Anchor::empty_tree(),
+            )
+            .unwrap();
+            prop_assert_eq!(
+                anchored.add_spend(fvk.clone(), note, merkle_path.clone()),
+                Err(SpendError::SpendsDisabled)
+            );
+            prop_assert_eq!(
+                anchored.add_spend_unwitnessed(fvk.clone(), note),
+                Err(SpendError::SpendsDisabled)
+            );
+
+            let mut deferred = Builder::new_with_anchor_deferred(
+                BundleType::DEFAULT,
+                bundle_version,
+                Flags::SPENDS_DISABLED,
+                TxVersion::V6,
+            )
+            .unwrap();
+            prop_assert_eq!(
+                deferred.add_spend(fvk, note, merkle_path),
+                Err(SpendError::SpendsDisabled)
+            );
+        }
+    }
+
+    proptest! {
+        /// A deferred bundle's effects have no anchor until the anchor is installed;
+        /// extraction refuses the bundle while it is deferred.
+        #[test]
+        fn extraction_reports_a_deferred_anchor(
+            (sk, note, _merkle_path, anchor) in testing::arb_spendable_note(
+                NoteValue::from_raw(DEFERRED_SPEND_VALUE),
+                BundleVersion::orchard_v3().note_version(),
+            ),
+            builder in testing::arb_deferred_anchor_builder(),
+            build_seed in any::<[u8; 32]>(),
+        ) {
+            let (mut bundle, _) = build_deferred(&sk, note, builder, build_seed);
+
+            let effects = bundle.extract_effects::<i64>().unwrap().unwrap();
+            prop_assert_eq!(effects.anchor(), &None);
+            prop_assert!(matches!(
+                bundle.extract::<i64>(),
+                Err(TxExtractorError::AnchorDeferred)
+            ));
+
+            bundle.update_with(|mut u| u.set_anchor(anchor)).unwrap();
+            let effects = bundle.extract_effects::<i64>().unwrap().unwrap();
+            prop_assert_eq!(effects.anchor(), &Some(anchor));
         }
     }
 
@@ -2477,17 +2700,13 @@ mod tests {
             let (mut bundle, meta) = builder.build_for_pczt(&mut build_rng).unwrap();
             let spend_index = meta.spend_action_index(0).unwrap();
 
-            // The deferred bundle starts with the empty-tree placeholder and no witness.
-            prop_assert!(bundle.anchor_deferred);
-            prop_assert_eq!(bundle.anchor, Anchor::empty_tree());
+            // The deferred bundle starts with no anchor and no witness.
+            prop_assert_eq!(bundle.anchor, None);
             prop_assert!(bundle.actions[spend_index].spend.witness.is_none());
 
-            // The Updater installs the real anchor (clearing the deferral) and the witness.
+            // The Updater installs the anchor and the witness.
             bundle
-                .update_with(|mut u| {
-                    u.set_anchor(real_anchor);
-                    Ok(())
-                })
+                .update_with(|mut u| u.set_anchor(real_anchor))
                 .unwrap();
             bundle
                 .update_with(|mut u| {
@@ -2498,8 +2717,7 @@ mod tests {
                 })
                 .unwrap();
 
-            prop_assert!(!bundle.anchor_deferred);
-            prop_assert_eq!(bundle.anchor, real_anchor);
+            prop_assert_eq!(bundle.anchor, Some(real_anchor));
             prop_assert!(bundle.actions[spend_index].spend.witness.is_some());
         }
     }
@@ -2534,7 +2752,7 @@ mod tests {
             let mut build_rng = StdRng::from_seed(build_seed);
             let (mut bundle, _meta) = builder.build_for_pczt(&mut build_rng).unwrap();
 
-            prop_assert!(bundle.anchor_deferred);
+            prop_assert_eq!(bundle.anchor, None);
             prop_assert!(matches!(
                 bundle.create_proof(pk, &mut build_rng),
                 Err(ProverError::AnchorDeferred)

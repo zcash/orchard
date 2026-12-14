@@ -9,6 +9,7 @@ use crate::{
     builder::SpendInfo,
     circuit::{Circuit, Instance, ProvingKey},
     note::Rho,
+    value::NoteValue,
     Note, Proof,
 };
 
@@ -21,6 +22,9 @@ impl super::Bundle {
     /// [`OrchardCircuitVersion::PostNu6_3`] proving key.
     ///
     /// # Errors
+    ///
+    /// Returns [`ProverError::WitnessAnchorMismatch`] if a spend of non-zero value has a
+    /// witness that does not root its note to the bundle's anchor, before proving.
     ///
     /// Returns [`ProverError::DisallowedCrossAddressTransfer`] if the bundle
     /// disables cross-address transfers, and any action's output
@@ -47,13 +51,9 @@ impl super::Bundle {
             return Ok(());
         }
 
-        // A deferred-anchor bundle (ZIP 374) still carries the empty-tree placeholder in
-        // `anchor` and its spends have no witness; the real anchor and witnesses must first
-        // be installed through the Updater role (which clears `anchor_deferred`). Proving
-        // against the placeholder would silently produce an invalid proof, so reject it.
-        if self.anchor_deferred {
-            return Err(ProverError::AnchorDeferred);
-        }
+        // A deferred-anchor bundle (ZIP 374) has no anchor and its spends have no
+        // witness; the Updater role must install both first.
+        let anchor = self.anchor.ok_or(ProverError::AnchorDeferred)?;
 
         // Check the restriction structurally before synthesizing any circuit, for a
         // clear error instead of an unsatisfiable-constraint failure.
@@ -96,6 +96,12 @@ impl super::Bundle {
                     .clone()
                     .ok_or(ProverError::MissingWitness)?;
 
+                // The circuit constrains `v_old * (root - anchor) = 0`, so a zero-valued
+                // note's witness may root anywhere. Checked after every other error, so
+                // that a malformed action still reports its own cause.
+                let roots_to_anchor = note.value() == NoteValue::ZERO
+                    || merkle_path.root(note.commitment().into()) == anchor;
+
                 let spend =
                     SpendInfo::new(fvk, note, merkle_path).ok_or(ProverError::WrongFvkForNote)?;
 
@@ -121,8 +127,20 @@ impl super::Bundle {
                     .clone()
                     .ok_or(ProverError::MissingValueCommitTrapdoor)?;
 
-                Circuit::from_action_context(spend, output_note, alpha, rcv, pk.circuit_version())
-                    .ok_or(ProverError::RhoMismatch)
+                let circuit = Circuit::from_action_context(
+                    spend,
+                    output_note,
+                    alpha,
+                    rcv,
+                    pk.circuit_version(),
+                )
+                .ok_or(ProverError::RhoMismatch)?;
+
+                if !roots_to_anchor {
+                    return Err(ProverError::WitnessAnchorMismatch);
+                }
+
+                Ok(circuit)
             })
             .collect::<Result<Vec<_>, ProverError>>()?;
 
@@ -131,7 +149,7 @@ impl super::Bundle {
             .iter()
             .map(|action| {
                 Instance::from_parts(
-                    self.anchor,
+                    anchor,
                     action.cv_net.clone(),
                     action.spend.nullifier,
                     action.spend.rk.clone(),
@@ -188,6 +206,8 @@ pub enum ProverError {
     /// An action has an identity `rk`, which is forbidden by the consensus
     /// rule introduced in zcashd v6.12.1 and Zebra 4.3.1.
     IdentityRk,
+    /// A spend's `witness` does not root its note to the bundle's anchor.
+    WitnessAnchorMismatch,
     /// The provided `fvk` does not own the spent note.
     WrongFvkForNote,
 }
@@ -244,6 +264,9 @@ impl fmt::Display for ProverError {
             }
             ProverError::IdentityRk => {
                 write!(f, "an Orchard action with identity `rk` is not valid")
+            }
+            ProverError::WitnessAnchorMismatch => {
+                write!(f, "a spend's `witness` does not root its note to the anchor")
             }
             ProverError::WrongFvkForNote => write!(f, "`fvk` does not own the action's spent note"),
         }
