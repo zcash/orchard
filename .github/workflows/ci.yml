@@ -62,6 +62,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Resolve Recovery from a downstream crate without patches
+        run: |
+          consumer="$RUNNER_TEMP/recovery-consumer"
+          cargo new --lib --vcs none "$consumer"
+          cp Cargo.lock "$consumer/"
+          cargo add --manifest-path "$consumer/Cargo.toml" --path . --features recovery-circuit
       - name: Run tests
         run: cargo test --release --features recovery-circuit --lib circuit::recovery --verbose
       - name: Verify working directory is clean
