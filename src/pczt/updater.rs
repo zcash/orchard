@@ -26,21 +26,20 @@ impl Updater<'_> {
         self.0
     }
 
-    /// Installs the real bundle anchor for a deferred-anchor bundle (ZIP 374), replacing
-    /// the empty-tree placeholder and clearing the deferral so the Prover uses this anchor.
+    /// Installs the bundle anchor of a deferred-anchor bundle (ZIP 374), for the Prover
+    /// to use.
     ///
     /// Returns [`UpdaterError::AnchorNotDeferred`] if the bundle's anchor is not deferred,
     /// including when it was already installed, and [`UpdaterError::AlreadyProven`] if the
     /// bundle already has a proof, which commits to the previous anchor.
     pub fn set_anchor(&mut self, anchor: Anchor) -> Result<(), UpdaterError> {
-        if !self.0.anchor_deferred {
+        if self.0.anchor.is_some() {
             return Err(UpdaterError::AnchorNotDeferred);
         }
         if self.0.zkproof.is_some() {
             return Err(UpdaterError::AlreadyProven);
         }
-        self.0.anchor = anchor;
-        self.0.anchor_deferred = false;
+        self.0.anchor = Some(anchor);
         Ok(())
     }
 

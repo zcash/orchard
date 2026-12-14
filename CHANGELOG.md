@@ -8,6 +8,9 @@ and this project adheres to Rust's notion of
 ## [Unreleased]
 
 ### Changed
+- `orchard::pczt::Bundle::anchor` returns `&Option<Anchor>`. It is `None` while
+  the anchor is deferred (ZIP 374), where it previously returned the empty-tree
+  root as a placeholder.
 - `orchard::pczt::Bundle::parse` takes its `anchor` as an `Option<[u8; 32]>`.
   An absent anchor yields a bundle whose anchor is deferred (ZIP 374); it
   previously had to be replaced by a placeholder before parsing, which cleared
@@ -28,6 +31,9 @@ and this project adheres to Rust's notion of
   `orchard::pczt::Bundle::extract` refuses a deferred-anchor bundle with
   actions with the new `TxExtractorError::AnchorDeferred`, rather than
   `MissingProof`.
+
+### Removed
+- `orchard::pczt::Bundle::anchor_deferred`. Use `Bundle::anchor().is_none()`.
 
 ### Fixed
 - `orchard::builder::Builder::{add_spend, add_spend_unwitnessed}` return

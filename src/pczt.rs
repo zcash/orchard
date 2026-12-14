@@ -85,22 +85,12 @@ pub struct Bundle {
 
     /// The Orchard anchor for this transaction.
     ///
-    /// Set by the Creator.
-    pub(crate) anchor: Anchor,
-
-    /// Whether this bundle was built with its anchor DEFERRED to proving time
-    /// ([ZIP 374]): [`anchor`](Self::anchor) then carries the empty-tree root purely as
-    /// a placeholder that a PCZT serializer must emit as ABSENT, and the real spends'
-    /// `witness` fields are `None`; the real anchor and witnesses are installed through
-    /// the PCZT Updater role before proving. Set for a bundle parsed without an anchor.
+    /// Set by the Creator, or `None` while the anchor is deferred to proving time
+    /// ([ZIP 374]). A deferred-anchor bundle's real spends have no `witness`; the
+    /// Updater role installs the anchor and the witnesses before proving.
     ///
     /// [ZIP 374]: https://zips.z.cash/zip-0374
-    // TODO: Fold this flag into the `anchor` field as an `Option<Anchor>` (`None` =
-    // deferred, eliminating the placeholder) the next time an API-breaking change to
-    // this crate is needed for some other reason: it changes the derived public
-    // `anchor()` getter's return type, so it cannot ship in a semver-compatible
-    // release on its own.
-    pub(crate) anchor_deferred: bool,
+    pub(crate) anchor: Option<Anchor>,
 
     /// The Orchard bundle proof.
     ///
@@ -1274,7 +1264,7 @@ mod tests {
         let bundle_version = BundleVersion::ironwood_v3();
         let pczt_bundle = ironwood_output_pczt_bundle(UnwrapErr(SysRng));
         let flags = pczt_bundle.flags.to_byte(bundle_version).unwrap();
-        let anchor = Some(pczt_bundle.anchor.to_bytes());
+        let anchor = pczt_bundle.anchor.map(|anchor| anchor.to_bytes());
         let actions = pczt_bundle.actions;
 
         let parsed = super::Bundle::parse(
@@ -1298,7 +1288,7 @@ mod tests {
         let bundle_version = BundleVersion::ironwood_v3();
         let pczt_bundle = ironwood_output_pczt_bundle(UnwrapErr(SysRng));
         let flags = pczt_bundle.flags.to_byte(bundle_version).unwrap();
-        let anchor = Some(pczt_bundle.anchor.to_bytes());
+        let anchor = pczt_bundle.anchor.map(|anchor| anchor.to_bytes());
         let mut actions = pczt_bundle.actions;
         actions[0].output.note_version = NoteVersion::V2;
 

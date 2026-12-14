@@ -51,13 +51,9 @@ impl super::Bundle {
             return Ok(());
         }
 
-        // A deferred-anchor bundle (ZIP 374) still carries the empty-tree placeholder in
-        // `anchor` and its spends have no witness; the real anchor and witnesses must first
-        // be installed through the Updater role (which clears `anchor_deferred`). Proving
-        // against the placeholder would silently produce an invalid proof, so reject it.
-        if self.anchor_deferred {
-            return Err(ProverError::AnchorDeferred);
-        }
+        // A deferred-anchor bundle (ZIP 374) has no anchor and its spends have no
+        // witness; the Updater role must install both first.
+        let anchor = self.anchor.ok_or(ProverError::AnchorDeferred)?;
 
         // Check the restriction structurally before synthesizing any circuit, for a
         // clear error instead of an unsatisfiable-constraint failure.
@@ -104,7 +100,7 @@ impl super::Bundle {
                 // note's witness may root anywhere. Checked after every other error, so
                 // that a malformed action still reports its own cause.
                 let roots_to_anchor = note.value() == NoteValue::ZERO
-                    || merkle_path.root(note.commitment().into()) == self.anchor;
+                    || merkle_path.root(note.commitment().into()) == anchor;
 
                 let spend =
                     SpendInfo::new(fvk, note, merkle_path).ok_or(ProverError::WrongFvkForNote)?;
@@ -153,7 +149,7 @@ impl super::Bundle {
             .iter()
             .map(|action| {
                 Instance::from_parts(
-                    self.anchor,
+                    anchor,
                     action.cv_net.clone(),
                     action.spend.nullifier,
                     action.spend.rk.clone(),
