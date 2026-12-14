@@ -34,8 +34,9 @@
 //!   the ZIP 2005 derivations on it and encode the fields of a note;
 //! - `tree` is the rehashed tree, outside the circuit.
 //!
-//! The fixed bases, the Sinsemilla domains, the note and key types, `AddChip` and
-//! `assign_free_advice` come from the rest of the crate.
+//! The pinned fixtures are under `src/circuit_data`. The fixed bases, the Sinsemilla
+//! domains, the note and key types, `AddChip` and `assign_free_advice` come from the
+//! rest of the crate.
 //!
 //! The generic chips come from `halo2_gadgets`: BLAKE2b, the reduction of 512-bit
 //! integers to field elements, and the curve arithmetic. The statement must not rely

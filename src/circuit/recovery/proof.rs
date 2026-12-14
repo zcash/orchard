@@ -14,6 +14,11 @@ use super::{
 
 /// Preserve the domain of the original signed recovery transcript.
 const TRANSCRIPT_DOMAIN: &[u8] = b"zcash/ironwood-bitz-signed-recovery/native-pallas/v1";
+/// Pin everything that verification takes from the key: the transcript domain,
+/// the compiled relation with its binary circuit, the witness grid, and the
+/// opening parameters.
+const KEY_DIGEST: &[u8] =
+    include_bytes!("../../circuit_data/circuit_description_ironwood_recovery");
 /// The net value leaving the pool uses the complete signed i64 range.
 const BALANCE_BITS: u8 = i64::BITS as u8;
 
@@ -39,9 +44,14 @@ pub(super) struct RecoveryKey {
 }
 
 impl RecoveryKey {
-    /// Compile the layout with both membership and PRFexpand in the binary circuit.
+    /// Only the layout with both membership and PRFexpand in the binary circuit
+    /// has a pinned Recovery key.
     pub(super) fn from_circuit(circuit: &IronwoodJoinSplit<true>) -> Result<Self, String> {
-        Self::compile(circuit, PROFILE)
+        let key = Self::compile(circuit, PROFILE)?;
+        if key.key_digest() != KEY_DIGEST {
+            return Err("compiled Recovery key differs from the pinned digest".into());
+        }
+        Ok(key)
     }
 
     fn compile(
@@ -111,6 +121,11 @@ impl RecoveryKey {
         }
         HinokiProof::from_bytes(&self.key, bytes)
     }
+
+    /// Return the digest of the complete key, which the pinned circuit description stores.
+    pub(super) fn key_digest(&self) -> [u8; 32] {
+        self.key.key_digest()
+    }
 }
 
 fn instance_refs(instances: &[Vec<Fp>]) -> Vec<&[Fp]> {
@@ -142,12 +157,17 @@ mod tests {
     use crate::{
         circuit::recovery::{
             testing::{fixture_with_output_rho, join_split_fixture, FIXTURE_INPUTS},
+            tests::ROW_LOG,
             InputNote,
         },
         value::{NoteValue, ValueSum},
     };
     use ff::Field;
-    use halo2_proofs::plonk::Circuit;
+    use halo2_proofs::{
+        plonk::{keygen_vk, Circuit, Error},
+        poly::commitment::Params,
+    };
+    use pasta_curves::vesta;
 
     #[test]
     fn rejects_a_valid_raw_proof_with_a_repeated_nullifier() {
@@ -175,6 +195,18 @@ mod tests {
         assert!(key.decode_proof(&instances, &proof.to_bytes()).is_none());
         assert!(!key.verify_instances(&instances, &proof));
         assert!(!key.verify(&instance, &proof));
+    }
+
+    #[test]
+    fn native_key_generation_rejects_the_circuit() {
+        // The Pallas layout checks BLAKE2b in its gates, but membership remains
+        // with the binary circuit, which the native backend does not have.
+        let (circuit, _) = join_split_fixture();
+        let params = Params::<vesta::Affine>::new(ROW_LOG);
+        assert!(matches!(
+            keygen_vk(&params, &circuit),
+            Err(Error::BinaryCircuitUnsupported)
+        ));
     }
 
     #[test]
