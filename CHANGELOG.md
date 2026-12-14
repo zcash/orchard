@@ -7,40 +7,43 @@ and this project adheres to Rust's notion of
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-13
+
+### Added
+- `orchard::pczt::UpdaterError::{AlreadyProven, AnchorNotDeferred}`
+- `orchard::pczt::ProverError::WitnessAnchorMismatch`
+- `orchard::pczt::TxExtractorError::AnchorDeferred`
+
 ### Changed
 - `orchard::pczt::Bundle::anchor` returns `&Option<Anchor>`. It is `None` while
   the anchor is deferred (ZIP 374), where it previously returned the empty-tree
   root as a placeholder.
 - `orchard::pczt::Bundle::parse` takes its `anchor` as an `Option<[u8; 32]>`.
-  An absent anchor yields a bundle whose anchor is deferred (ZIP 374); it
-  previously had to be replaced by a placeholder before parsing, which cleared
-  the deferral.
+  `None` yields a bundle whose anchor is deferred.
 - `orchard::pczt::Updater::set_anchor` returns `Result<(), UpdaterError>`. It
-  refuses a bundle whose anchor is not deferred, including a second call, with
-  the new `UpdaterError::AnchorNotDeferred`, and a bundle that already has a
-  proof with the new `UpdaterError::AlreadyProven`. It previously replaced any
-  bundle's anchor and kept a proof made for the previous one.
-- `orchard::pczt::Bundle::create_proof` returns the new
+  returns `UpdaterError::AnchorNotDeferred` for a bundle whose anchor is not
+  deferred, including on a second call, and `UpdaterError::AlreadyProven` for a
+  bundle that already has a proof. It previously replaced the anchor of any
+  bundle and kept its proof.
+- `orchard::pczt::Bundle::create_proof` returns
   `ProverError::WitnessAnchorMismatch`, before proving, if a spend of non-zero
-  value has a `witness` that does not root its note to the bundle's anchor. The
-  deferred-anchor documentation already said the Prover performed this check;
-  it previously produced a proof that would not verify. This also applies to
-  bundles whose anchor was never deferred.
+  value has a `witness` that does not root its note to the bundle's anchor. It
+  previously produced a proof that would not verify.
 - `orchard::pczt::Bundle::extract_effects` gives a deferred-anchor bundle no
-  anchor, rather than the empty-tree placeholder, and
-  `orchard::pczt::Bundle::extract` refuses a deferred-anchor bundle with
-  actions with the new `TxExtractorError::AnchorDeferred`, rather than
-  `MissingProof`.
+  anchor, rather than the empty-tree placeholder.
+- `orchard::pczt::Bundle::extract` returns `TxExtractorError::AnchorDeferred`,
+  rather than `TxExtractorError::MissingProof`, for a deferred-anchor bundle
+  with actions.
 
 ### Removed
 - `orchard::pczt::Bundle::anchor_deferred`. Use `Bundle::anchor().is_none()`.
 
 ### Fixed
 - `orchard::builder::Builder::{add_spend, add_spend_unwitnessed}` return
-  `SpendError::SpendsDisabled` on a builder with spends disabled, as before
-  anchor deferral was added. They returned `AnchorDeferred` or
-  `WitnessRequired` instead when the spend did not match the builder's anchor
-  mode.
+  `SpendError::SpendsDisabled` on a builder with spends disabled. They
+  previously returned `SpendError::AnchorDeferred` or
+  `SpendError::WitnessRequired` when the spend did not match the builder's
+  anchor mode.
 
 ## [0.17.0-pre.0] - 2026-12-08
 
