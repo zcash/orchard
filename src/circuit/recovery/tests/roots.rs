@@ -10,9 +10,14 @@ use halo2_proofs::{
 };
 use proptest::prelude::*;
 
+use crate::{note::testing::arb_note, value::NoteValue, NoteVersion};
+
 use super::super::{
     assign_free_advice,
-    tree::{Digest, RecoveryAnchor, RecoveryPath, DEPTH, ROOT_LIMBS, ROOT_LIMB_BYTES},
+    tree::{
+        Digest, LegacyLeaf, RecoveryAnchor, RecoveryPath, RecoveryTree, DEPTH, ROOT_LIMBS,
+        ROOT_LIMB_BYTES,
+    },
     Fp, RootConfig, FIELD_BYTES,
 };
 
@@ -95,6 +100,28 @@ proptest! {
         for limb in limbs {
             prop_assert!(limb.to_repr()[ROOT_LIMB_BYTES..].iter().all(|byte| *byte == 0));
         }
+    }
+
+    #[test]
+    fn paths_require_the_leaf_at_the_requested_position(
+        // Three leaves exercise both populated siblings and an empty sibling.
+        notes in prop::array::uniform3(arb_note(NoteValue::ZERO, NoteVersion::V3)),
+    ) {
+        let leaves = notes.each_ref().map(LegacyLeaf::from);
+        let tree = RecoveryTree::build(leaves).unwrap();
+        for (position, leaf) in leaves.into_iter().enumerate() {
+            let position = position as u32;
+            let path = tree.path(position, leaf).unwrap();
+            prop_assert_eq!(path.position, position);
+            prop_assert_eq!(path.leaf, leaf.encoded());
+            prop_assert_eq!(path.native_root(), tree.anchor().root);
+            for other in leaves {
+                if other != leaf {
+                    prop_assert!(tree.path(position, other).is_none());
+                }
+            }
+        }
+        prop_assert!(tree.path(leaves.len() as u32, leaves[0]).is_none());
     }
 
     #[test]

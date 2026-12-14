@@ -161,9 +161,12 @@ impl RecoveryTree {
         }
     }
 
+    /// Return a path only if the supplied commitment and rho match the stored leaf.
     pub(super) fn path(&self, position: u32, leaf: LegacyLeaf) -> Option<RecoveryPath> {
         let index = position as usize;
-        if index >= self.levels[0].len() {
+        let stored = self.levels[0].get(index)?;
+        let leaf = leaf.encoded();
+        if leaf_digest(&leaf) != *stored {
             return None;
         }
         let siblings = core::array::from_fn(|level| {
@@ -174,7 +177,7 @@ impl RecoveryTree {
                 .unwrap_or(self.empty[level])
         });
         Some(RecoveryPath {
-            leaf: leaf.encoded(),
+            leaf,
             position,
             siblings,
         })
