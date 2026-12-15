@@ -1,29 +1,67 @@
 module
 
+public import Orchard.Proofs.Hypotheses
 public import Halo2.Proofs.Axioms
 public import Orchard.Proofs.InsecurePreNu6_2.Generators
 public import Orchard.Proofs.Sound.InsecurePreNu6_2
 public import Orchard.Proofs.Sound.Statement
 
 /-!
-# The circuit before NU6.2 does not establish the Action statement
+# The circuit before NU6.2 and the Action statement
 
-It was meant to establish the same statement as the circuit from NU6.2
-(`Orchard/Proofs/FixedPostNu6_2.lean`), and the proof is the same up to one step.
-Variable-base multiplication computes `[ivk] g_d_old` only if the base that its
-incomplete-addition rows add is `g_d_old`, and this circuit does not constrain
-those cells: `anchored` cannot be proved of it. `action_sound_of_anchored` therefore
-takes it as a hypothesis, which is the constraint that NU6.2 added.
+Soundness of the circuit and the statement of its completeness, about the same
+things as for the circuit from NU6.2 (`Orchard/Proofs/FixedPostNu6_2.lean`): the
+Action statement `Orchard.Spec.ActionStatement`, the declared values `view` of an
+assignment, the relations `View.Encodes` and `View.Decodes`, and
+the generators `generators`.
 
-The proof is `Orchard/Proofs/Sound/InsecurePreNu6_2.lean` and
-`Orchard/Proofs/Sound/Statement.lean`.
+The circuit was meant to establish the same statement as the circuit from NU6.2, and
+does not. Variable-base multiplication computes `[ivk] g_d_old` only if the base that
+its incomplete-addition rows add is `g_d_old`, and this circuit does not constrain
+those cells. The constraint that NU6.2 added is therefore a hypothesis here.
+
+- `Accepts pub aux`: some assignment satisfies the circuit, with public inputs that
+  encode `pub` and witnesses that hold `aux`. `AcceptsAnchored pub aux`: the
+  assignment also satisfies the constraint that the circuit lacks.
+- Soundness, proved, of the assignments that satisfy the missing constraint:
+  `action_sound_of_anchored`, and in terms of `AcceptsAnchored`,
+  `AcceptsAnchored.statement`. The proof is
+  `Orchard/Proofs/Sound/InsecurePreNu6_2.lean` and
+  `Orchard/Proofs/Sound/Statement.lean`.
+- Completeness, stated and not proved: `ActionComplete`. It takes no hypothesis that
+  the other versions do not, and concludes `AcceptsAnchored`, which implies `Accepts`
+  (`AcceptsAnchored.accepts`).
 -/
 
 @[expose] public section
 
 namespace Orchard.Circuit.InsecurePreNu6_2
-open Halo2 Halo2.Gadgets Orchard.Proofs
+open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Orchard.Spec Orchard.Proofs Orchard.Proofs.Complete
 
+/-- Some assignment satisfies the circuit, with public inputs that encode `pub` and
+witnesses that hold `aux`. -/
+def Accepts (pub : PrimaryInput) (aux : AuxiliaryInput) : Prop :=
+  ∃ (c : Action.Cells Fp) (instances : Nat → Nat → Fp),
+    Action c instances ∧ (view c instances).Encodes pub ∧ (view c instances).Decodes aux
+
+/-- Some assignment satisfies the circuit and the constraint it lacks, that the base
+of the incomplete-addition rows of `[ivk] g_d_old` is `g_d_old`, with public inputs
+that encode `pub` and witnesses that hold `aux`. -/
+def AcceptsAnchored (pub : PrimaryInput) (aux : AuxiliaryInput) : Prop :=
+  ∃ (c : Action.Cells Fp) (instances : Nat → Nat → Fp),
+    Action c instances ∧ (view c instances).mulBase = (view c instances).witness.gdOld ∧
+      (view c instances).Encodes pub ∧ (view c instances).Decodes aux
+
+/-- An assignment that satisfies the constraint the circuit lacks satisfies the
+circuit. -/
+theorem AcceptsAnchored.accepts {pub : PrimaryInput} {aux : AuxiliaryInput}
+    (h : AcceptsAnchored pub aux) : Accepts pub aux := by
+  obtain ⟨c, instances, circuit, -, encodes, decodes⟩ := h
+  exact ⟨c, instances, circuit, encodes, decodes⟩
+
+/-! ## Soundness -/
+
+section Sound
 variable {c : Action.Cells Halo2.Gadgets.Pasta.Fp}
 variable {instances : Nat → Nat → Halo2.Gadgets.Pasta.Fp}
 
@@ -33,11 +71,33 @@ theorem action_sound_of_anchored (h : Action c instances)
     (anchored : (view c instances).mulBase = (view c instances).witness.gdOld)
     (pub : Orchard.Spec.PrimaryInput) (encodes : (view c instances).Encodes pub) :
     ∃ aux, (view c instances).Decodes aux ∧ Orchard.Spec.ActionStatement generators pub aux :=
-  action_statement generators (facts generators constants Pasta.q_nsmul h) anchored pub encodes
+  action_statement generators (facts generators constants q_nsmul h) anchored pub encodes
+
+end Sound
+
+/-- A primary and an auxiliary input that the circuit accepts with an assignment
+that satisfies the constraint it lacks satisfy the Action statement. -/
+theorem AcceptsAnchored.statement {pub : PrimaryInput} {aux : AuxiliaryInput}
+    (h : AcceptsAnchored pub aux) : ActionStatement generators pub aux := by
+  obtain ⟨c, instances, circuit, anchored, encodes, decodes⟩ := h
+  obtain ⟨aux', decodes', statement⟩ :=
+    action_sound_of_anchored circuit anchored pub encodes
+  exact decodes'.unique decodes ▸ statement
+
+/-! ## Completeness -/
+
+/-- The statement of completeness of the circuit before NU6.2: it accepts every
+primary and auxiliary input that satisfy the Action statement and meet no exceptional
+case of Sinsemilla, with an assignment that also satisfies the constraint the circuit
+lacks. -/
+def ActionComplete : Prop :=
+  ∀ (pub : PrimaryInput) (aux : AuxiliaryInput),
+    ActionStatement generators pub aux → NoExceptionalCase generators pub aux →
+        AcceptsAnchored pub aux
 
 /-! ## The axioms the theorems depend on -/
 
 open Halo2.Proofs in
-assert_axioms action_sound_of_anchored
+assert_axioms AcceptsAnchored.accepts action_sound_of_anchored AcceptsAnchored.statement
 
 end Orchard.Circuit.InsecurePreNu6_2
