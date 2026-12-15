@@ -9,10 +9,11 @@ It runs the check mode of each script under `scripts/proofgen`, writes nothing, 
 exits with status 1 if any of them fails, after running them all:
 
 - `replay.py <Target> --check`, for `InsecurePreNu6_2` and `PostNu6_3`: the replayed
-  modules, of the definitions and of the soundness proofs, are the modules of
-  `FixedPostNu6_2` with the circuit name changed;
-- `merkle_gen.py` and `sinsemilla_gen.py`, for each circuit: the generated modules are
-  what the transcription of that circuit renders to; and
+  modules, shared, of the soundness proofs, and of the completeness proofs, are the
+  modules of `FixedPostNu6_2` with the circuit name changed;
+- `merkle_gen.py`, `sinsemilla_gen.py`, `merkle_complete_gen.py`,
+  `commit_ivk_region_gen.py`, and `notecommit_complete_gen.py`, for each circuit: the
+  generated modules are what the transcription of that circuit renders to; and
 - the table scripts: the window tables under `Orchard/Proofs/Gadgets/MulFixed/` are what
   the transcriptions fix; and
 - `generators_gen.py`: the certificates and the coordinates under
@@ -41,6 +42,9 @@ def commands():
     for circuit in CIRCUITS:
         yield ["merkle_gen.py", circuit, ".", "--check"]
         yield ["sinsemilla_gen.py", "--check", circuit]
+        yield ["merkle_complete_gen.py", "--check", circuit]
+        yield ["commit_ivk_region_gen.py", "--check", circuit]
+        yield ["notecommit_complete_gen.py", "--check", circuit]
         yield ["valuecommit_gen_tables.py", circuit, "--check"]
         yield ["commit_ivk_gen_table.py", circuit, "--check"]
         yield ["notecommit_gen_table.py", circuit, "--check"]
