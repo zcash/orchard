@@ -2,30 +2,35 @@
 """Replays the per-circuit modules of one transcription in the namespace of another.
 
 The modules of `FixedPostNu6_2` name the transcription relative to their namespace, so
-the same text states and proves the same of the other circuits. They are in two
-directories: `Orchard/Proofs/FixedPostNu6_2/`, which holds the definitions that the
-proofs are stated with, and `Orchard/Proofs/Sound/FixedPostNu6_2/`, which holds the
-soundness proofs. This script writes the text of both for a target circuit, into
-`Orchard/Proofs/<Target>/` and `Orchard/Proofs/Sound/<Target>/`, changing only the
-circuit name.
+the same text states and proves the same of the other circuits. They are in three
+directories: `Orchard/Proofs/FixedPostNu6_2/`, which holds what the soundness and the
+completeness proofs share, `Orchard/Proofs/Sound/FixedPostNu6_2/`, which holds the
+soundness proofs, and `Orchard/Proofs/Complete/FixedPostNu6_2/`, which holds the
+completeness proofs. This script writes the text of all three for a target circuit, into
+`Orchard/Proofs/<Target>/`, `Orchard/Proofs/Sound/<Target>/`, and
+`Orchard/Proofs/Complete/<Target>/`, changing only the circuit name.
 
 Usage (from the `lean` directory):
     python3 scripts/proofgen/replay.py <Target> [--check] [prefix ...]
 
 `<Target>` is `InsecurePreNu6_2` or `PostNu6_3`. With prefixes, only source files whose
-name starts with one of them are replayed: the name of a module of definitions is
-relative to its directory (`Cells.lean`), and the name of a soundness module is that
-under `Sound/` (`Sound/Merkle/HashLayer.lean`). With `--check`, nothing is written, and
-the exit status is nonzero if a file would change.
+name starts with one of them are replayed: the name of a shared module is relative to
+its directory (`Cells.lean`), and the name of a soundness or a completeness module is
+that under `Sound/` or `Complete/` (`Sound/Merkle/HashLayer.lean`,
+`Complete/Pieces.lean`). With `--check`, nothing is written, and the exit status
+is nonzero if a file would change.
 
 Two kinds of module are never replayed, because something else owns them in every
 circuit's directories:
 
 - `View.lean`, which is hand-written for each circuit; and
 - the generated modules `MerkleLevels.lean` and `Sound/Merkle/Levels.lean`
-  (`merkle_gen.py`), and `Sound/CommitIvkRows.lean` and `Sound/NoteCommit/Rows.lean`
-  (`sinsemilla_gen.py`), which their generators write for each circuit from that
-  circuit's own transcription.
+  (`merkle_gen.py`), `Sound/CommitIvkRows.lean` and `Sound/NoteCommit/Rows.lean`
+  (`sinsemilla_gen.py`), `Complete/MerklePath/HashToPointRegion.lean` and
+  `Complete/MerklePath/LevelRegions.lean` (`merkle_complete_gen.py`),
+  `Complete/Ivk/CommitHashRegion.lean` (`commit_ivk_region_gen.py`), and
+  `Complete/NoteCommit/HashRegion.lean` (`notecommit_complete_gen.py`), which their
+  generators write for each circuit from that circuit's own transcription.
 
 `--check` also fails if a directory of the target holds a module that is neither replayed
 nor one of these, so that a module removed from the source does not linger in a target.
@@ -40,6 +45,8 @@ ROOT = "Orchard/Proofs"
 TREES = (
     ("", ("View.lean", "MerkleLevels.lean")),
     ("Sound", ("Merkle/Levels.lean", "CommitIvkRows.lean", "NoteCommit/Rows.lean")),
+    ("Complete", ("MerklePath/HashToPointRegion.lean", "MerklePath/LevelRegions.lean",
+                  "Ivk/CommitHashRegion.lean", "NoteCommit/HashRegion.lean")),
 )
 HEADER = "-- Replayed from Orchard/Proofs/{src} by scripts/proofgen/replay.py. Do not edit.\n"
 
