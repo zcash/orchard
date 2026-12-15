@@ -41,18 +41,6 @@ theorem merkleLevel_iff {params : Params} {l : ℕ} {left right out : Fp} :
       Sinsemilla.Merkle.MerkleLevel params.sinsemillaS params.merkleCRHQ l left right out :=
   Iff.rfl
 
-/-- A path of the library depends on the position only through the bits below its
-depth. This lemma is about the library's `MerklePath` alone and should move to
-`Halo2.Gadgets.Sinsemilla.Merkle`. -/
-theorem merklePath_congr_pos {S : ℕ → Point} {Q : Point} {path : List Fp} {pos pos' : ℕ}
-    {leaf root : Fp} (hpos : ∀ i < path.length, pos.testBit i = pos'.testBit i)
-    (h : Sinsemilla.Merkle.MerklePath S Q path pos leaf root) :
-    Sinsemilla.Merkle.MerklePath S Q path pos' leaf root := by
-  obtain ⟨node, h0, hr, hs⟩ := h
-  refine ⟨node, h0, hr, fun i hi => ?_⟩
-  rw [← hpos i hi]
-  exact hs i hi
-
 /-- A level is `MerkleCRH^Orchard` of the specification, when neither input has a
 second 255-bit encoding and the hash is not `⊥`. -/
 theorem MerkleLevel.eq_merkleCRH {params : Params} {l : ℕ} {left right out : Fp}

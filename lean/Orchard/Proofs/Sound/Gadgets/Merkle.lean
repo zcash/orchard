@@ -51,7 +51,7 @@ theorem merklePath_of_calculateRoot {params : Params} {path posBits : Vector Fp 
   obtain ⟨pos', -, hlen, hb, hpath⟩ := h
   have hl : posBits.toList.length = 32 := by simp
   have hp : path.toList.length = 32 := by simp
-  refine merklePath_iff.2 (merklePath_congr_pos (fun i hi => ?_) hpath)
+  refine merklePath_iff.2 (Sinsemilla.Merkle.MerklePath.congr_pos (fun i hi => ?_) hpath)
   have hi32 : i < 32 := hp ▸ hi
   have hil : i < posBits.toList.length := by rw [hl]; exact hi32
   have e1 := hb i hil

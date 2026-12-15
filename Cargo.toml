@@ -146,6 +146,6 @@ debug = true
 [patch.crates-io]
 # The circuit declares its protocol-level values, and the `transcribe_action_circuit`
 # example renders it to Lean, with APIs that are not in a published release.
-halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "724e0e574ccd1102e601f070c742bbe60bbd6ec4" }
-halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "724e0e574ccd1102e601f070c742bbe60bbd6ec4" }
-halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "724e0e574ccd1102e601f070c742bbe60bbd6ec4" }
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "ba9eba4370d46af183e0dc6d1a2547e226273471" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "ba9eba4370d46af183e0dc6d1a2547e226273471" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "ba9eba4370d46af183e0dc6d1a2547e226273471" }
