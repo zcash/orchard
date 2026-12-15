@@ -7,10 +7,10 @@ specification to the circuits this crate proves and verifies.
 | --- | --- |
 | `Orchard/Spec/Action.lean` | The Action statement, as the protocol specification gives it. |
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
-| `Orchard/Proofs/<version>.lean` | Soundness of one circuit version for the Action statement, and the statement of its completeness: the soundness theorem, and the proposition `ActionComplete`. |
+| `Orchard/Proofs/<version>.lean` | Soundness and completeness of one circuit version for the Action statement: the soundness theorem, and the completeness theorem. |
 | `Orchard/Proofs/` | What the theorems are stated with, and what the soundness and completeness proofs share (see "The layout of the proofs"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs. |
-| `Orchard/Proofs/Complete/` | What is proved towards completeness. |
+| `Orchard/Proofs/Complete/` | The completeness proofs. |
 | `scripts/` | The scripts that write and check the generated and replayed modules of `Orchard/Proofs/`. |
 
 It builds on the halo2 Lean library, `Halo2` (see "The halo2 Lean library"), which
@@ -34,17 +34,18 @@ name, and then "What is assumed".
 ## Circuit versions
 
 `Orchard/Proofs/<version>.lean` holds, for one version, the soundness theorem and
-the statement of completeness, the proposition `ActionComplete`. Both are about the
-same Action statement, the same declared values (`view`), the same relations between
-those values and the inputs of the statement (`View.Encodes` and `View.Decodes`), and
-the same generators (`generators` of `Orchard/Proofs/Generators.lean`). Completeness
-takes one hypothesis, `NoExceptionalCase` (see "What is proved").
+the completeness theorem, `action_complete`, which proves the proposition
+`ActionComplete` of the same module. Both are about the same Action statement, the
+same declared values (`view`), the same relations between those values and the
+inputs of the statement (`View.Encodes` and `View.Decodes`), and the same
+generators (`generators` of `Orchard/Proofs/Generators.lean`). Completeness takes one
+hypothesis, `NoExceptionalCase` (see "What is proved").
 
-| Transcription and `OrchardCircuitVersion` | Soundness | Statement of completeness |
+| Transcription and `OrchardCircuitVersion` | Soundness | Completeness |
 | --- | --- | --- |
-| `InsecurePreNu6_2` | `action_sound_of_anchored`: the Action statement, given the constraint the circuit is missing as a hypothesis. `AcceptsAnchored.statement` is the same over the pairs the circuit accepts with that constraint. | `ActionComplete`: the circuit accepts, with an assignment that satisfies the missing constraint, every pair that satisfies the Action statement and `NoExceptionalCase`. |
-| `FixedPostNu6_2` | `action_sound`: the Action statement. `Accepts.statement` is the same over the pairs the circuit accepts. | `ActionComplete`: the circuit accepts every pair that satisfies the Action statement and `NoExceptionalCase`. |
-| `PostNu6_3` | `action_sound` and `Accepts.statement`: the Action statement from NU6.3, which adds the `disableCrossAddress` input and the cross-address restriction. | `ActionComplete`, for the Action statement from NU6.3. |
+| `InsecurePreNu6_2` | `action_sound_of_anchored`: the Action statement, given the constraint the circuit is missing as a hypothesis. `AcceptsAnchored.statement` is the same over the pairs the circuit accepts with that constraint. | `action_complete`: the circuit accepts, with an assignment that satisfies the missing constraint, every pair that satisfies the Action statement and `NoExceptionalCase`. `AcceptsAnchored.of_statement` is the same with the hypotheses as arguments. |
+| `FixedPostNu6_2` | `action_sound`: the Action statement. `Accepts.statement` is the same over the pairs the circuit accepts. | `action_complete`: the circuit accepts every pair that satisfies the Action statement and `NoExceptionalCase`. `Accepts.of_statement` is the same with the hypotheses as arguments. |
+| `PostNu6_3` | `action_sound` and `Accepts.statement`: the Action statement from NU6.3, which adds the `disableCrossAddress` input and the cross-address restriction. | `action_complete` and `Accepts.of_statement`, for the Action statement from NU6.3. |
 
 Each transcription is the whole circuit of one version, in the namespace
 `Orchard.Circuit.<version>`, with the circuit named `Action`. The three have the
@@ -74,14 +75,15 @@ The witnesses of an assignment hold at most one auxiliary input
 and auxiliary input that the circuit accepts (`Accepts`) satisfies the Action
 statement (`Accepts.statement`).
 
-The converse, completeness, is stated under one hypothesis about the inputs:
+The converse, completeness, is proved under one hypothesis about the inputs:
 
 > For every primary and auxiliary input that satisfy the Action statement and meet
 > no exceptional case of Sinsemilla, some assignment satisfies the circuit, with
 > public input cells that encode the primary input and witnesses that hold the
 > auxiliary input.
 
-This is the proposition `ActionComplete` of `Orchard/Proofs/<version>.lean`. It
+This is `action_complete` of `Orchard/Proofs/<version>.lean`, which proves the
+proposition `ActionComplete`, and `Accepts.of_statement` in terms of `Accepts`. It
 takes the hypothesis `NoExceptionalCase` (`Orchard/Proofs/Hypotheses.lean`), which names the inputs on which no Sinsemilla
 hash is `⊥`: the statement requires nothing of a value that such a hash would have
 determined, and the circuit does not accept every such input. The header of that
@@ -92,19 +94,20 @@ every one of its hashes is a point.
 
 ### What is not proved
 
-`ActionComplete` is not proved of any version.
+Nothing here decides whether a circuit accepts a pair of inputs that satisfies the
+Action statement and meets an exceptional case of Sinsemilla.
 
 ## The layout of the proofs
 
 `Orchard/Proofs/<version>.lean` is the whole interface of a version: `Accepts`, the
-soundness theorem, and the statement of completeness. The proof of soundness is a
-call into `Orchard/Proofs/Sound/`. Everything else under `Orchard/Proofs/` is in one
-of three places.
+soundness theorem, and the completeness theorem. Its proofs are calls into
+`Orchard/Proofs/Sound/` and `Orchard/Proofs/Complete/`. Everything else under
+`Orchard/Proofs/` is in one of three places.
 
 | Path | What it holds |
 | --- | --- |
 | `Orchard/Proofs/View.lean` | The declared values of a circuit in types shared by every version (`View`), and the relations `View.Decodes`, `View.Encodes`, and `View.EncodesNu6_3` that the theorems are stated with. `View.Decodes.unique`. |
-| `Orchard/Proofs/Hypotheses.lean` | `NoExceptionalCase`, the hypothesis of the completeness statements. |
+| `Orchard/Proofs/Hypotheses.lean` | `NoExceptionalCase`, the hypothesis of the completeness theorems. |
 | `Orchard/Proofs/Generators.lean` | `generators`, the generators with the coordinates that the implementation has, and what the proofs need of them: each window table is that of its base, and the coordinates of the Sinsemilla generators are those of points of the curve. |
 | `Orchard/Proofs/Generators/` | The coordinates of the Sinsemilla generators and starting points, and a certificate for the window table of each fixed base, each with the check that the kernel evaluates. Generated. |
 | `Orchard/Proofs/Encoding.lean` | How the circuits encode points, values, and bits: equalities and equivalences about the specification's encodings. |
@@ -112,7 +115,7 @@ of three places.
 | `Orchard/Proofs/Gadgets/` | What both directions use of the gadgets that are specific to Orchard: the `Contract`, `Constraints`, and `Gates` of `Commit^ivk` and `NoteCommit` (see "How a gadget of Orchard is stated"), the gates of the Action circuit itself (`CircuitChecks.lean`), the equivalences that carry the library's Sinsemilla and Merkle definitions to the statement's, and the window tables of the Orchard fixed bases. |
 | `Orchard/Proofs/<version>/` | What both directions use of one transcription (see "The shared modules of a version"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs (see "The soundness proofs"). |
-| `Orchard/Proofs/Complete/` | What is proved towards completeness (see "The completeness proofs"). |
+| `Orchard/Proofs/Complete/` | The completeness proofs (see "The completeness proofs"). |
 
 A module belongs outside `Sound/` and `Complete/` when it holds definitions,
 contracts, equalities, or equivalences. A lemma that derives a consequence from a
@@ -182,10 +185,22 @@ component, or a namespace.
 
 ### The completeness proofs
 
-The halo2 Lean library proves that the cells each chip instruction assigns satisfy
-its gates (`complete` and `assignment_gates` of each instruction).
-`Orchard/Proofs/Complete/Gadgets/` proves the same of what is specific to Orchard. No
-module of `Orchard/Proofs/Complete/` needs a transcription.
+The proof has three layers, as the soundness proof has.
+
+- The halo2 Lean library proves that the cells each chip instruction assigns satisfy
+  its gates (`complete` and `assignment_gates` of each instruction).
+  `Orchard/Proofs/Complete/Gadgets/` proves the same of what is specific to Orchard.
+- `Orchard/Proofs/Complete/<version>/` builds the regions of one transcription from
+  those cells, and proves the `Constraints` of each child namespace of the circuit,
+  with an interface: a structure that states the value of every cell of the namespace
+  that the circuit ties to a cell outside it, or declares. `Pieces.lean` derives the
+  inputs of each namespace from the Action statement and `NoExceptionalCase`.
+- `Orchard/Proofs/Complete/<version>.lean` assembles the assignment (`cells`), proves
+  the circuit of it (`action`), each equality between two regions from the interfaces
+  of the two, proves that its witnesses hold the auxiliary input (`decodes`), and
+  concludes `complete`, which `action_complete` is.
+
+What no transcription is needed for:
 
 | Module of `Orchard/Proofs/Complete/` | What it proves |
 | --- | --- |
@@ -200,6 +215,26 @@ Each `complete` is about cell values, and mentions no transcription. The hypothe
 about the circuit's constants are `FullGeneratorTable` (`fullGeneratorTable` of a
 version's `Constants.lean`), the window table of the randomness base, and the order
 of the group, which the theorems of `Orchard/Proofs/<version>.lean` discharge.
+
+The directory of a version holds these modules. The modules marked "generated" are
+written by a script for every version. Every other module is hand-written for
+`FixedPostNu6_2` and replayed for the other two versions.
+
+| Modules of `Orchard/Proofs/Complete/<version>/` | What they prove |
+| --- | --- |
+| `Regions.lean` | The regions that more than one part of the circuit lays out, each with its shape from the constraints of the halo2 library: a region of one cell, the two range checks, complete addition, and the rows of a fixed-base multiplication. |
+| `MerklePath/Regions.lean`, `MerklePath/Complete.lean`, and the generated `MerklePath/HashToPointRegion.lean` and `MerklePath/LevelRegions.lean` | The Merkle path: `merklePath_complete`, for a path that is a `MerklePathDefined`. `LevelRegions.lean` builds the regions of each of the 32 levels. |
+| `NoteCommit/Regions.lean`, `NoteCommit/Old.lean`, `NoteCommit/New.lean`, and the generated `NoteCommit/HashRegion.lean` | The two note commitments: `noteCommitOld_complete` and `noteCommitNew_complete`, for inputs whose commitment is not `⊥`. `HashRegion.lean` builds their `hash_to_point` regions. |
+| `Ivk/Regions.lean`, `Ivk/Commit.lean`, `Ivk/Mul.lean`, and the generated `Ivk/CommitHashRegion.lean` | `Commit^ivk` and `[ivk] g_d_old`: `commitIvk_complete`, for inputs whose commitment is not `⊥`, and `ivkMul_complete`, for every scalar and every base other than the identity. |
+| `Value/FullWidth.lean`, `Value/Short.lean`, `Value/BaseFieldElem.lean`, `Value/Poseidon.lean`, `Value/ValueCommit.lean`, `Value/Nullifier.lean`, `Value/SpendAuth.lean` | The fixed-base multiplications and the Poseidon hash, and from them the value commitment, the nullifier, and `[alpha] SpendAuthG`: `valueCommit_complete`, `nullifier_complete`, and `spendAuth_complete`, for every input. |
+| `Pieces.lean` | The regions of the circuit itself, the instance cells of a primary input (`instances` and `PublicRows`), and `pieces_exist`: cells of the eight child namespaces that satisfy their constraints and hold the inputs, for every pair of inputs that satisfies the Action statement and `NoExceptionalCase`. |
+
+`Orchard/Proofs/Complete/<version>.lean` is hand-written for every version, since the
+circuits differ in the fields of `Action` (see "Circuit versions"):
+`Orchard/Proofs/Complete/InsecurePreNu6_2.lean` also proves that the assignment
+satisfies the constraint the circuit lacks (`anchored`), and
+`Orchard/Proofs/Complete/PostNu6_3.lean` builds the region of the cross-address
+checks and the instance cell of `disableCrossAddress`.
 
 ### How a gadget of Orchard is stated
 
@@ -351,13 +386,14 @@ transcriptions").
 
 ### Replayed modules
 
-The hand-written modules under `Orchard/Proofs/FixedPostNu6_2/` and
-`Orchard/Proofs/Sound/FixedPostNu6_2/` name the transcription relative to their
-namespace, and read it by the names of its fields, so the same text states and proves
-the same of the other versions. `replay.py` writes each of them into the matching
-directory of another version, `Orchard/Proofs/<version>/` or
-`Orchard/Proofs/Sound/<version>/`, changing the name `FixedPostNu6_2` to the name of
-that version and nothing else, under a first line that says where it came from.
+The hand-written modules under `Orchard/Proofs/FixedPostNu6_2/`,
+`Orchard/Proofs/Sound/FixedPostNu6_2/`, and `Orchard/Proofs/Complete/FixedPostNu6_2/`
+name the transcription relative to their namespace, and read it by the names of its
+fields, so the same text states and proves the same of the other versions.
+`replay.py` writes each of them into the matching directory of another version,
+`Orchard/Proofs/<version>/`, `Orchard/Proofs/Sound/<version>/`, or
+`Orchard/Proofs/Complete/<version>/`, changing the name `FixedPostNu6_2` to the name
+of that version and nothing else, under a first line that says where it came from.
 After changing a module of `FixedPostNu6_2`:
 
 ```text
@@ -366,26 +402,34 @@ python3 scripts/proofgen/replay.py PostNu6_3
 ```
 
 `replay.py` does not write `View.lean`, which is hand-written for each version, nor
-the four generated modules of the next section.
+the eight generated modules of the next section.
 
 A replayed module must read nothing that a version lacks (see "Circuit versions"):
 it would fail to build in that version, and `lake build` reports where. Of the
 differences between the versions, only `action_circuit_anchored`, which
 `Orchard/Proofs/Sound/InsecurePreNu6_2.lean` does not use, reads the two equalities
 that `InsecurePreNu6_2` lacks, and only `Orchard/Proofs/Sound/PostNu6_3.lean` reads
-what `PostNu6_3` adds.
+what `PostNu6_3` adds. No module under `Orchard/Proofs/Complete/<version>/` reads the
+structure `Action`: `Orchard/Proofs/Complete/<version>.lean`, which does, is
+hand-written for every version.
 
 ### Generated modules of each version
 
-Four modules of every version spell names and numbers that only the transcription
+Eight modules of every version spell names and numbers that only the transcription
 knows, and are rendered from the transcription of that version: `MerkleLevels.lean`
-of `Orchard/Proofs/<version>/`; and `Merkle/Levels.lean`, `CommitIvkRows.lean`, and
-`NoteCommit/Rows.lean` of `Orchard/Proofs/Sound/<version>/`. After regenerating a
-transcription, for each `<version>`:
+of `Orchard/Proofs/<version>/`; `Merkle/Levels.lean`, `CommitIvkRows.lean`, and
+`NoteCommit/Rows.lean` of `Orchard/Proofs/Sound/<version>/`; and
+`MerklePath/HashToPointRegion.lean`, `MerklePath/LevelRegions.lean`,
+`Ivk/CommitHashRegion.lean`, and `NoteCommit/HashRegion.lean` of
+`Orchard/Proofs/Complete/<version>/`. After regenerating a transcription, for each
+`<version>`:
 
 ```text
 python3 scripts/proofgen/merkle_gen.py <version> .
 python3 scripts/proofgen/sinsemilla_gen.py <version>
+python3 scripts/proofgen/merkle_complete_gen.py <version>
+python3 scripts/proofgen/commit_ivk_region_gen.py <version>
+python3 scripts/proofgen/notecommit_complete_gen.py <version>
 ```
 
 ### Window tables
@@ -414,9 +458,12 @@ constant, run the table scripts and then `generators_gen.py`.
 | Script | Writes | Check |
 | --- | --- | --- |
 | `scripts/check.py` | Nothing. | Runs every check below, for every version. |
-| `scripts/proofgen/replay.py <target>` | Every module of `Orchard/Proofs/<target>/` and `Orchard/Proofs/Sound/<target>/` other than `View.lean` and the four generated modules, from the two directories of `FixedPostNu6_2`. `<target>` is `InsecurePreNu6_2` or `PostNu6_3`. | `replay.py <target> --check`, which also fails if a directory of the target holds a module that is neither replayed, generated, nor `View.lean`. |
-| `scripts/proofgen/merkle_gen.py <version> .` | `Orchard/Proofs/<version>/MerkleLevels.lean`, the cells of every level of the Merkle path, and `Orchard/Proofs/Sound/<version>/Merkle/Levels.lean`, the contract of each level. | `merkle_gen.py <version> . --check` |
+| `scripts/proofgen/replay.py <target>` | Every module of `Orchard/Proofs/<target>/`, `Orchard/Proofs/Sound/<target>/`, and `Orchard/Proofs/Complete/<target>/` other than `View.lean` and the eight generated modules, from the three directories of `FixedPostNu6_2`. `<target>` is `InsecurePreNu6_2` or `PostNu6_3`. | `replay.py <target> --check`, which also fails if a directory of the target holds a module that is neither replayed, generated, nor `View.lean`. |
+| `scripts/proofgen/merkle_gen.py <version> .` | `Orchard/Proofs/<version>/MerkleLevels.lean`, the cells of every level of the Merkle path, and `Orchard/Proofs/Sound/<version>/Merkle/Levels.lean`, the contract of each level. | `merkle_gen.py <version> . --check`, which also checks the `Q` of the `MerkleCRH` hashes. |
 | `scripts/proofgen/sinsemilla_gen.py <version>` | `CommitIvkRows.lean` and `NoteCommit/Rows.lean` of `Orchard/Proofs/Sound/<version>/`: the rows of the `hash_to_point` regions of `Commit^ivk` and of the two note commitments, and the contract of each region. | `sinsemilla_gen.py --check <version>` |
+| `scripts/proofgen/merkle_complete_gen.py <version>` | `MerklePath/HashToPointRegion.lean` and `MerklePath/LevelRegions.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` region of each Merkle chip, and the regions of each level of the Merkle path, each with its shape from the gates of the instruction. | `merkle_complete_gen.py --check <version>` |
+| `scripts/proofgen/commit_ivk_region_gen.py <version>` | `Ivk/CommitHashRegion.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` region of `Commit^ivk`, with its shape. | `commit_ivk_region_gen.py --check <version>` |
+| `scripts/proofgen/notecommit_complete_gen.py <version>` | `NoteCommit/HashRegion.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` regions of the two note commitments, each with its shape. | `notecommit_complete_gen.py --check <version>` |
 | `scripts/proofgen/valuecommit_gen_tables.py <version>` | `Gadgets/MulFixed/ValueCommitV.lean` and `ValueCommitR.lean`. | `valuecommit_gen_tables.py <version> --check` |
 | `scripts/proofgen/commit_ivk_gen_table.py <version>` | `Gadgets/MulFixed/CommitIvkR.lean`. | `commit_ivk_gen_table.py <version> --check` |
 | `scripts/proofgen/notecommit_gen_table.py <version>` | `Gadgets/MulFixed/NoteCommitR.lean`. | `notecommit_gen_table.py <version> --check` |
@@ -444,9 +491,19 @@ read one, and how to write a proof from one. What is specific to this project:
 - A soundness proof that every version needs goes in
   `Orchard/Proofs/Sound/FixedPostNu6_2/`, names the transcription relative to the
   namespace `Orchard.Circuit.FixedPostNu6_2`, and is replayed (see "Replayed
-  modules"). A definition, an equality, or an equivalence goes in
-  `Orchard/Proofs/FixedPostNu6_2/`, and is replayed the same way. A soundness proof
-  about what one version alone has goes in `Orchard/Proofs/Sound/<version>.lean`.
+  modules"). A definition, an equality, or an equivalence that a completeness proof
+  can also use goes in `Orchard/Proofs/FixedPostNu6_2/`, and is replayed the same
+  way. A soundness proof about what one version alone has goes in
+  `Orchard/Proofs/Sound/<version>.lean`.
+- A completeness proof goes under `Orchard/Proofs/Complete/`. It imports the shared
+  modules and nothing under `Orchard/Proofs/Sound/`. The honest cells of a gadget of
+  Orchard and its `complete` go in `Orchard/Proofs/Complete/Gadgets/<Gadget>.lean` (see
+  "How a gadget of Orchard is stated"). The regions of a transcription go in
+  `Orchard/Proofs/Complete/FixedPostNu6_2/`, name the transcription relative to the
+  namespace `Orchard.Circuit.FixedPostNu6_2`, and are replayed. A region is built
+  with `Region.ofColumns` from cells that are variables, and a cell that the rest of
+  the circuit reads is stated in the interface of its namespace, so that no proof
+  compares two regions or evaluates a point.
 - Every file under `Orchard/`, and `Orchard.lean`, is a module of Lean's module
   system, as the transcriptions and the halo2 library are. Begin a new file as
   "Modules" of the halo2 README shows: `module`, a `public import` of each module
@@ -475,20 +532,29 @@ the gate of one row of the region and three equalities of the circuit:
    name changed. Add the version to the targets that `replay.py` accepts, to
    `CIRCUITS` of `scripts/check.py`, and to the versions that
    `mulfixed_gen_table.py` and `mulfixed_base_field_gen_table.py` compare, and add
-   the directories `Orchard/Proofs/<version>/` and `Orchard/Proofs/Sound/<version>/`
-   to `.gitattributes` as those of the other two are.
-3. Write the definitions and the soundness proofs of the version: run `replay.py`,
-   `merkle_gen.py`, and `sinsemilla_gen.py` for the version. A proof fails where the
-   new circuit differs from `FixedPostNu6_2` in something it reads.
+   the directories `Orchard/Proofs/<version>/`, `Orchard/Proofs/Sound/<version>/`, and
+   `Orchard/Proofs/Complete/<version>/` to `.gitattributes` as those of the other two
+   are.
+3. Write the shared modules, the soundness proofs, and the completeness proofs of
+   the version: run `replay.py`, `merkle_gen.py`, `sinsemilla_gen.py`,
+   `merkle_complete_gen.py`, `commit_ivk_region_gen.py`, and
+   `notecommit_complete_gen.py` for the version. A proof fails where the new circuit
+   differs from `FixedPostNu6_2` in something it reads.
 4. Add `Orchard/Proofs/Sound/<version>.lean`. In the transcription's namespace,
    `action_circuit_connection` proves `facts` from the soundness proofs of the
    version, and `action_circuit_anchored` proves `anchored`. Copy
    `Orchard/Proofs/Sound/FixedPostNu6_2.lean` for a circuit with the same statement,
    or `Orchard/Proofs/Sound/PostNu6_3.lean` for one that extends it.
-5. Add `Orchard/Proofs/<version>.lean`, with `Accepts`, the soundness theorem, and
-   `ActionComplete`. Copy `Orchard/Proofs/FixedPostNu6_2.lean` for a circuit with the
-   same statement, or `Orchard/Proofs/PostNu6_3.lean` for one that extends it.
-6. If the specification changes the statement, extend it in
+5. Add `Orchard/Proofs/Complete/<version>.lean`, with `cells`, `action`, `decodes`,
+   and `complete`. Copy `Orchard/Proofs/Complete/FixedPostNu6_2.lean` for a circuit
+   with the same regions and equalities, and add a field to `cells` and to `action`
+   for each region and each equality that the new circuit adds, as
+   `Orchard/Proofs/Complete/PostNu6_3.lean` does for the cross-address checks.
+6. Add `Orchard/Proofs/<version>.lean`, with `Accepts`, the soundness theorem,
+   `ActionComplete`, and `action_complete`. Copy `Orchard/Proofs/FixedPostNu6_2.lean`
+   for a circuit with the same statement, or `Orchard/Proofs/PostNu6_3.lean` for one
+   that extends it.
+7. If the specification changes the statement, extend it in
    `Orchard/Spec/Action.lean` the way `ActionStatementNu6_3` extends
    `ActionStatement`.
-7. Import `Orchard.Proofs.<version>` in `Orchard.lean`, with `public import`.
+8. Import `Orchard.Proofs.<version>` in `Orchard.lean`, with `public import`.

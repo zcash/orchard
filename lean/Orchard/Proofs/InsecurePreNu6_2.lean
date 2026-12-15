@@ -4,16 +4,16 @@ public import Orchard.Proofs.Hypotheses
 public import Halo2.Proofs.Axioms
 public import Orchard.Proofs.InsecurePreNu6_2.Generators
 public import Orchard.Proofs.Sound.InsecurePreNu6_2
+public import Orchard.Proofs.Complete.InsecurePreNu6_2
 public import Orchard.Proofs.Sound.Statement
 
 /-!
 # The circuit before NU6.2 and the Action statement
 
-Soundness of the circuit and the statement of its completeness, about the same
-things as for the circuit from NU6.2 (`Orchard/Proofs/FixedPostNu6_2.lean`): the
-Action statement `Orchard.Spec.ActionStatement`, the declared values `view` of an
-assignment, the relations `View.Encodes` and `View.Decodes`, and
-the generators `generators`.
+Soundness and completeness of the circuit, about the same things as for the circuit
+from NU6.2 (`Orchard/Proofs/FixedPostNu6_2.lean`): the Action statement
+`Orchard.Spec.ActionStatement`, the declared values `view` of an assignment, the
+relations `View.Encodes` and `View.Decodes`, and the generators `generators`.
 
 The circuit was meant to establish the same statement as the circuit from NU6.2, and
 does not. Variable-base multiplication computes `[ivk] g_d_old` only if the base that
@@ -28,9 +28,11 @@ those cells. The constraint that NU6.2 added is therefore a hypothesis here.
   `AcceptsAnchored.statement`. The proof is
   `Orchard/Proofs/Sound/InsecurePreNu6_2.lean` and
   `Orchard/Proofs/Sound/Statement.lean`.
-- Completeness, stated and not proved: `ActionComplete`. It takes no hypothesis that
-  the other versions do not, and concludes `AcceptsAnchored`, which implies `Accepts`
-  (`AcceptsAnchored.accepts`).
+- Completeness, proved: `action_complete`, and in terms of `AcceptsAnchored`,
+  `AcceptsAnchored.of_statement`. `ActionComplete` is the proposition that the first
+  proves. It takes no hypothesis that the other versions do not, and concludes
+  `AcceptsAnchored`, which implies `Accepts` (`AcceptsAnchored.accepts`). The proof is
+  `Orchard/Proofs/Complete/InsecurePreNu6_2.lean`.
 -/
 
 @[expose] public section
@@ -89,15 +91,31 @@ theorem AcceptsAnchored.statement {pub : PrimaryInput} {aux : AuxiliaryInput}
 /-- The statement of completeness of the circuit before NU6.2: it accepts every
 primary and auxiliary input that satisfy the Action statement and meet no exceptional
 case of Sinsemilla, with an assignment that also satisfies the constraint the circuit
-lacks. -/
+lacks. `action_complete` proves it. -/
 def ActionComplete : Prop :=
   ∀ (pub : PrimaryInput) (aux : AuxiliaryInput),
     ActionStatement generators pub aux → NoExceptionalCase generators pub aux →
-        AcceptsAnchored pub aux
+      AcceptsAnchored pub aux
+
+/-- The circuit accepts every primary and auxiliary input that satisfy the Action
+statement and meet no exceptional case of Sinsemilla, with an assignment that also
+satisfies the constraint the circuit lacks. -/
+theorem action_complete : ActionComplete :=
+  complete generators constants q_nsmul
+
+/-- A primary and an auxiliary input that satisfy the Action statement and meet no
+exceptional case of Sinsemilla are accepted by the circuit, with an assignment that
+satisfies the constraint it lacks. -/
+theorem AcceptsAnchored.of_statement {pub : PrimaryInput} {aux : AuxiliaryInput}
+    (h : ActionStatement generators pub aux)
+    (noExceptionalCase : NoExceptionalCase generators pub aux) :
+    AcceptsAnchored pub aux :=
+  action_complete pub aux h noExceptionalCase
 
 /-! ## The axioms the theorems depend on -/
 
 open Halo2.Proofs in
-assert_axioms AcceptsAnchored.accepts action_sound_of_anchored AcceptsAnchored.statement
+assert_axioms action_sound_of_anchored AcceptsAnchored.statement action_complete
+  AcceptsAnchored.of_statement
 
 end Orchard.Circuit.InsecurePreNu6_2
