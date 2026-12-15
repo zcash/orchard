@@ -40,6 +40,14 @@ abbrev SinsemillaConstants (params : Params) : Prop :=
   Sinsemilla.HashToPoint.GeneratorTable params.sinsemillaS
     (Table.«generator_table» : List (Fp × Fp × Fp))
 
+/-- The circuit's lookup table holds every Sinsemilla generator of `params`: a row for
+each 10-bit word, since its first column holds every 10-bit word
+(`rangeWords_fullRangeTable`). -/
+theorem fullGeneratorTable {params : Params} (c : SinsemillaConstants params) :
+    Sinsemilla.HashToPoint.FullGeneratorTable params.sinsemillaS
+      (Table.«generator_table» : List (Fp × Fp × Fp)) :=
+  fullGeneratorTable_of_words c rangeWords_fullRangeTable
+
 /-- The constants of the Merkle gadget are those of `params`: the lookup table holds
 the Sinsemilla generators, and the cells that the `hash_to_point` regions of the
 Merkle path fix hold the coordinates of `Q("z.cash:Orchard-MerkleCRH")`. -/

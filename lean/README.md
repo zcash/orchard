@@ -8,7 +8,7 @@ specification to the circuits this crate proves and verifies.
 | `Orchard/Spec/Action.lean` | The Action statement, as the protocol specification gives it. |
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
 | `Orchard/Proofs/<version>.lean` | Soundness of one circuit version for the Action statement, and the statement of its completeness: the soundness theorem, and the proposition `ActionComplete`. |
-| `Orchard/Proofs/` | What the theorems are stated with, and the definitions that the proofs read a circuit by (see "The layout of the proofs"). |
+| `Orchard/Proofs/` | What the theorems are stated with, and what the soundness and completeness proofs share (see "The layout of the proofs"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs. |
 | `Orchard/Proofs/Complete/` | What is proved towards completeness. |
 | `scripts/` | The scripts that write and check the generated and replayed modules of `Orchard/Proofs/`. |
@@ -109,25 +109,25 @@ of three places.
 | `Orchard/Proofs/Generators/` | The coordinates of the Sinsemilla generators and starting points, and a certificate for the window table of each fixed base, each with the check that the kernel evaluates. Generated. |
 | `Orchard/Proofs/Encoding.lean` | How the circuits encode points, values, and bits: equalities and equivalences about the specification's encodings. |
 | `Orchard/Proofs/Connect.lean` | The command `action_circuit_view`, which defines `view` for a transcription. |
-| `Orchard/Proofs/Gadgets/` | What is stated of the gadgets that are specific to Orchard: the `Contract` and `Constraints` of `Commit^ivk` and `NoteCommit` (see "How a gadget of Orchard is stated"), the equivalences that carry the library's Sinsemilla and Merkle definitions to the statement's, and the window tables of the Orchard fixed bases. |
-| `Orchard/Proofs/<version>/` | The definitions of one transcription (see "The definitions of a version"). |
+| `Orchard/Proofs/Gadgets/` | What both directions use of the gadgets that are specific to Orchard: the `Contract`, `Constraints`, and `Gates` of `Commit^ivk` and `NoteCommit` (see "How a gadget of Orchard is stated"), the gates of the Action circuit itself (`CircuitChecks.lean`), the equivalences that carry the library's Sinsemilla and Merkle definitions to the statement's, and the window tables of the Orchard fixed bases. |
+| `Orchard/Proofs/<version>/` | What both directions use of one transcription (see "The shared modules of a version"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs (see "The soundness proofs"). |
-| `Orchard/Proofs/Complete/` | What is proved towards completeness: `HonestPath.lean` shows that the Merkle path that an honest prover computes is a `MerklePathDefined` when every one of its hashes is a point. |
+| `Orchard/Proofs/Complete/` | What is proved towards completeness (see "The completeness proofs"). |
 
 A module belongs outside `Sound/` and `Complete/` when it holds definitions,
 contracts, equalities, or equivalences. A lemma that derives a consequence from a
 constraint belongs in `Sound/`. A lemma that constructs an assignment, or shows that
 one satisfies a constraint, belongs in `Complete/`.
 
-### The definitions of a version
+### The shared modules of a version
 
 | Module of `Orchard/Proofs/<version>/` | What it holds |
 | --- | --- |
 | `View.lean` | `view`, the declared values of an assignment. Hand-written for every version. |
-| `Table.lean` | The words of the Sinsemilla generator table are below `2^10`. `generatorTable` and `rangeWords`, the lookup tables over the base field, with `rangeWords_rangeTable`. |
+| `Table.lean` | The words of the Sinsemilla generator table are below `2^10`, and are every 10-bit word. `generatorTable` and `rangeWords`, the lookup tables over the base field, with `rangeWords_rangeTable` for soundness and `rangeWords_fullRangeTable` for completeness. `Lookup.lookup0.disabled_holds` and the two after it: each lookup argument holds where none of its selectors is enabled. |
 | `Cells.lean` | The cells of the regions of the circuit under the roles by which the halo2 library names them: the columns of the two Sinsemilla chips, the cells of variable-base multiplication and of a level of the Merkle path, the columns of a window table, and the cells of the declared scalars. |
 | `MerkleLevels.lean` | The cells of each of the 32 levels of the Merkle path. Generated. |
-| `Constants.lean` | `Constants params`, what the proofs of a version need of the numbers that its circuit fixes, and its parts. |
+| `Constants.lean` | `Constants params`, what the proofs of a version need of the numbers that its circuit fixes, and its parts. `fullGeneratorTable`: under `SinsemillaConstants params`, the lookup table holds every generator, which is what completeness needs of it. |
 | `Generators.lean` | `constants`: `Constants` holds of `generators`. |
 
 `Table.lean`, `Cells.lean`, `Constants.lean`, and `Generators.lean` are hand-written for
@@ -146,7 +146,8 @@ The proof has three layers.
 - The halo2 Lean library proves what the constraints of each halo2 chip instruction
   imply, without reference to a circuit. `Orchard/Proofs/Sound/Gadgets/` proves the
   same of what is specific to Orchard: the gates of `Commit^ivk` and `NoteCommit`
-  establish their contracts (`sound`), the value-balance step of the short
+  establish their contracts (`sound`, and `Gates.constraints` and `Gates.sound` from
+  the gates and the lookups of their regions), the value-balance step of the short
   multiplication, and the lemmas that carry the library's Sinsemilla and Merkle
   contracts to the statement's definitions.
 - `Orchard/Proofs/Sound/<version>/` reads one transcription by the names of its
@@ -179,16 +180,42 @@ Only the theorems that `facts` calls take the whole circuit, `h : Action c insta
 and conclude over `view c instances`. Every other lemma is stated over a shape, a
 component, or a namespace.
 
+### The completeness proofs
+
+The halo2 Lean library proves that the cells each chip instruction assigns satisfy
+its gates (`complete` and `assignment_gates` of each instruction).
+`Orchard/Proofs/Complete/Gadgets/` proves the same of what is specific to Orchard. No
+module of `Orchard/Proofs/Complete/` needs a transcription.
+
+| Module of `Orchard/Proofs/Complete/` | What it proves |
+| --- | --- |
+| `HonestPath.lean` | The Merkle path that an honest prover computes is a `MerklePathDefined` when every one of its hashes is a point. |
+| `Gadgets/Sinsemilla.lean` | What the two commitment gadgets share: the canonical 255-bit encoding of a field element has a low part below `t_P` when its top bit is set, and the cells of its canonicity check are then zero. |
+| `Gadgets/CommitIvk.lean` | `CommitIvk.complete`: for every `ak`, `nk`, and `rivk` whose `Commit^ivk` is a point, the cells that `commit_ivk` assigns (`CommitIvk.assignment`) satisfy `CommitIvk.Gates`, with `ivk` in the output cell. `CommitIvk.complete_of_ne_none` takes the hypothesis as `NoExceptionalCase.commitIvk` gives it. |
+| `Gadgets/NoteCommit.lean` | `NoteCommit.YCanonicity.complete`: for every `y`, the cells that `y_canonicity` assigns satisfy `YCanonicity.Gates`, with the low bit of `y` in the returned cell. `NoteCommit.complete`: for every pair of point cells, 64-bit value, `ρ`, `ψ`, and `rcm` whose `NoteCommit` is a point, the cells that `note_commit` assigns (`NoteCommit.assignment`) satisfy `NoteCommit.Gates`, with the commitment in the output cells. `NoteCommit.complete_of_ne_none` takes the hypothesis as `NoExceptionalCase.oldNoteCommit` and `NoExceptionalCase.newNoteCommit` give it. |
+| `Gadgets/MulFixedShort.lean` | The magnitude and the sign of `v_old - v_new` satisfy `v_old - v_new = magnitude * sign` and the contract of the short signed multiplication, with `[v_old - v_new] B` in the output cells (`signed_complete`). |
+| `Gadgets/CircuitChecks.lean` | The gate `Orchard circuit checks` holds of the row of the two note values (`CircuitChecks.complete`) and of each row of the cross-address checks from NU6.3 (`CircuitChecks.crossAddress_complete`), and the gate of the field addition holds of a sum (`AddChip.complete`). |
+
+Each `complete` is about cell values, and mentions no transcription. The hypotheses
+about the circuit's constants are `FullGeneratorTable` (`fullGeneratorTable` of a
+version's `Constants.lean`), the window table of the randomness base, and the order
+of the group, which the theorems of `Orchard/Proofs/<version>.lean` discharge.
+
 ### How a gadget of Orchard is stated
 
 `Commit^ivk`, `NoteCommit`, and `y_canonicity` are stated as the halo2 Lean library
 states an instruction ("How a gadget is stated" of its README), with the declarations
-of one gadget in one namespace, `Orchard.Proofs.Gadgets.<Gadget>`, over two modules:
+of one gadget in one namespace, `Orchard.Proofs.Gadgets.<Gadget>`, over three modules:
 
 | Module | Holds |
 | --- | --- |
-| `Orchard/Proofs/Gadgets/<Gadget>.lean` | `Contract` and `Constraints`. `Constraints` takes `commit`, the range checks, and `y_canonicity` by their contracts. |
-| `Orchard/Proofs/Sound/Gadgets/<Gadget>.lean` | `sound : Constraints … → Contract …`. |
+| `Orchard/Proofs/Gadgets/<Gadget>.lean` | `Contract`, `Constraints`, `Cells`, and `Gates`. `Constraints` takes `commit`, the range checks, and `y_canonicity` by their contracts, and `Gates` has their gates and lookups in the place of the contracts, so that it is what the regions of the gadget state. |
+| `Orchard/Proofs/Sound/Gadgets/<Gadget>.lean` | `sound : Constraints … → Contract …`, `Gates.constraints : Gates … → Constraints …`, and `Gates.sound : Gates … → Contract …`. |
+| `Orchard/Proofs/Complete/Gadgets/<Gadget>.lean` | The cells that the Rust assigns, as definitions (`assignment`, and a definition for each piece), `assignment_gates`, and `complete`, which concludes `Gates`. |
+
+`Orchard/Proofs/Gadgets/CircuitChecks.lean` states the two gates of the Action circuit
+itself as `CircuitChecks.Constraints` and `AddChip.Constraints`. They are what the
+gates state, and have no `Gates`.
 
 ### Where the statement departs from a naive reading
 

@@ -10,7 +10,10 @@ public import Orchard.Proofs.Sound.Gadgets.Sinsemilla
 `Orchard/Proofs/Gadgets/CommitIvk.lean`: the canonicity checks of the gate make the
 bits that the pieces hold the canonical encodings of `ak` and `nk`.
 `Contract.of_windows` states the contract for a scalar whose windows the window
-cells are known to hold. Nothing here depends on a transcription of a circuit.
+cells are known to hold. `Gates.constraints` derives the constraints from the gates and
+the lookups of the regions (`Gates`), by the `sound` of each instruction that the gadget
+calls, and `Gates.sound` the contract. Nothing here depends on a transcription of a
+circuit.
 -/
 
 @[expose] public section
@@ -136,5 +139,60 @@ theorem sound {S : ℕ → Point} {Q R : Point} {ak nk : Fp} {k : ℕ → Fp} {i
     rw [e]
   rw [hbits] at hc
   exact h.ivk.trans (congrArg Prod.fst (hc C hC))
+
+/-- Cells that satisfy `Gates` satisfy `Constraints`, when the lookup table holds the
+generators `S`, `Q` is not the identity, and the fixed cells hold the window table of
+`R`, which has the group's order: the running sums of the pieces are the cells of the
+column of running sums of the hash on the rows of each piece. -/
+theorem Gates.constraints {S : ℕ → Point} {T : List (Fp × Fp × Fp)} {Q R : Point}
+    {coeff : ℕ → ℕ → Fp} {zt : ℕ → Fp} {ak nk : Fp} {k : ℕ → Fp} {ivk : Fp} {w : Cells}
+    (tbl : Sinsemilla.HashToPoint.GeneratorTable S T) (hQ0 : Q ≠ 0)
+    (W : MulFixed.WindowTable 84 R coeff zt) (order : Pasta.q • R = 0)
+    (g : Gates T coeff zt (coords Q).1 (coords Q).2 ak nk k ivk w) :
+    Constraints S Q R ak nk k ivk w.a w.b w.c w.d w.b0 w.b1 w.b2 w.d0 w.d1
+      (w.commit.z 13) (w.commit.z 39) w.a' w.bc'
+      ((List.range' 0 25).map w.commit.z) ((List.range' 25 1).map w.commit.z)
+      ((List.range' 26 24).map w.commit.z) ((List.range' 50 1).map w.commit.z)
+      w.za' w.zbc' w.out where
+  commit_contract :=
+    Sinsemilla.Commit.Gates.sound tbl hQ0 W order (by simp) (by simp) g.commit
+  ivk := g.ivk
+  z13_a_copy := rfl
+  z13_c_copy := rfl
+  b0_range :=
+    LookupRangeCheck.ShortRangeCheck.sound tbl.rangeTable (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.b0_range
+  b2_range :=
+    LookupRangeCheck.ShortRangeCheck.sound tbl.rangeTable (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.b2_range
+  d0_range :=
+    LookupRangeCheck.ShortRangeCheck.sound tbl.rangeTable (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.d0_range
+  a_prime_range := LookupRangeCheck.RangeCheck.sound tbl.rangeTable g.a_prime_range
+  b2_c_prime_range := LookupRangeCheck.RangeCheck.sound tbl.rangeTable g.b2_c_prime_range
+  b1_bool_check := g.b1_bool_check
+  d1_bool_check := g.d1_bool_check
+  b_decomposition_check := g.b_decomposition_check
+  d_decomposition_check := g.d_decomposition_check
+  ak_decomposition_check := g.ak_decomposition_check
+  nk_decomposition_check := g.nk_decomposition_check
+  b0_canon_check := g.b0_canon_check
+  z13_a_check := g.z13_a_check
+  a_prime_check := g.a_prime_check
+  z13_a_prime := g.z13_a_prime
+  c0_canon_check := g.c0_canon_check
+  z13_c_check := g.z13_c_check
+  b2_c_prime_check := g.b2_c_prime_check
+  z14_b2_c_prime := g.z14_b2_c_prime
+
+/-- `sound` from the gates: cells that satisfy `Gates` establish the contract, under
+the hypotheses of `Gates.constraints`. -/
+theorem Gates.sound {S : ℕ → Point} {T : List (Fp × Fp × Fp)} {Q R : Point}
+    {coeff : ℕ → ℕ → Fp} {zt : ℕ → Fp} {ak nk : Fp} {k : ℕ → Fp} {ivk : Fp} {w : Cells}
+    (tbl : Sinsemilla.HashToPoint.GeneratorTable S T) (hQ0 : Q ≠ 0)
+    (W : MulFixed.WindowTable 84 R coeff zt) (order : Pasta.q • R = 0)
+    (g : Gates T coeff zt (coords Q).1 (coords Q).2 ak nk k ivk w) :
+    Contract S Q R ak nk k ivk :=
+  CommitIvk.sound (g.constraints tbl hQ0 W order)
 
 end Orchard.Proofs.Gadgets.CommitIvk

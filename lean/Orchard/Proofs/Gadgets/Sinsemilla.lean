@@ -33,8 +33,8 @@ open Halo2.Gadgets.Sinsemilla Halo2.Gadgets.Sinsemilla.HashToPoint
 /-! ## Facts about the definitions of the library
 
 Each lemma of this section is about definitions of the halo2 Lean library alone and
-should move there: the first to `Halo2.Gadgets.Sinsemilla.HashToPoint`, and the second
-to `Halo2.Gadgets.Sinsemilla.Commit`. -/
+should move there: the first and the third to `Halo2.Gadgets.Sinsemilla.HashToPoint`,
+and the second to `Halo2.Gadgets.Sinsemilla.Commit`. -/
 
 /-- The bits of a number below `2^a` followed by the bits of another are the bits of
 their combination. -/
@@ -50,6 +50,18 @@ theorem commit_congr_chunks {S : ℕ → Point} {Q R : Point} {n : ℕ} {M M' : 
     (h : chunks M = chunks M') : commit S Q R n M = commit S Q R n M' := by
   unfold commit
   rw [hashToPoint_eq, hashToPoint_eq, h]
+
+/-- A generator table whose first column holds every 10-bit word holds every
+generator. -/
+theorem fullGeneratorTable_of_words {S : ℕ → Point} {T : List (Fp × Fp × Fp)}
+    (tbl : GeneratorTable S T) (full : FullRangeTable 10 (T.map Prod.fst)) :
+    FullGeneratorTable S T := by
+  intro j hj
+  obtain ⟨t, ht, e⟩ := List.mem_map.1 (full _ (Below.natCast hj))
+  obtain ⟨j', hj', rfl, -⟩ := tbl.row t ht
+  have hp : 2 ^ 10 < p := by norm_num [p]
+  obtain rfl : j' = j := natCast_inj_of_lt (lt_trans hj' hp) (lt_trans hj hp) e
+  exact ht
 
 /-! ## Natural numbers in the base field -/
 

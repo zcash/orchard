@@ -12,7 +12,10 @@ Every row `(w, x, y)` of the lookup table has as `w` a natural number less than
 chunk, for everything that reads a lookup.
 
 `generatorTable` is the table over the base field, and `rangeWords` is its first
-column, which is the table of the lookup range check (`rangeWords_rangeTable`).
+column, which is the table of the lookup range check (`rangeWords_rangeTable`). That
+column is the words `0, …, 1023` in order (`rangeWords_eq`), so it holds every 10-bit
+word (`rangeWords_fullRangeTable`), and each lookup argument holds where none of its
+selectors is enabled (`Lookup.lookup0.disabled_holds` and the two after it).
 -/
 
 @[expose] public section
@@ -120,6 +123,31 @@ theorem rangeWords_rangeTable : RangeTable 10 rangeWords := by
   intro t ht
   obtain ⟨⟨w, x, y⟩, hm, rfl⟩ := List.mem_map.1 ht
   exact Table.«generator_table».below hm
+
+/-- The table of the lookup range check is the 10-bit range table: the words
+`0, …, 1023`, in order. -/
+theorem rangeWords_eq : rangeWords = rangeTable 10 := by
+  decide +kernel
+
+/-- The table of the lookup range check holds every 10-bit word. -/
+theorem rangeWords_fullRangeTable : FullRangeTable 10 rangeWords := by
+  rw [rangeWords_eq]
+  exact rangeTable_fullRangeTable 10
+
+/-- Lookup 0 holds of the rows where none of its selectors is enabled: zero is in the
+first column of the table. -/
+theorem Lookup.lookup0.disabled_holds : Lookup.lookup0.disabled (F := Fp) :=
+  lookup_of_mem_fst (rangeWords_fullRangeTable _ (Below.natCast (by decide)))
+
+/-- Lookup 1 holds of the rows where its selector is not enabled: its constant inputs
+are the first row of the table. -/
+theorem Lookup.lookup1.disabled_holds : Lookup.lookup1.disabled (F := Fp) :=
+  lookup₃_of_mem (by decide +kernel)
+
+/-- Lookup 2 holds of the rows where its selector is not enabled: its constant inputs
+are the first row of the table. -/
+theorem Lookup.lookup2.disabled_holds : Lookup.lookup2.disabled (F := Fp) :=
+  lookup₃_of_mem (by decide +kernel)
 
 end Fp
 

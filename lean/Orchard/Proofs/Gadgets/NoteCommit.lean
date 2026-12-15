@@ -27,10 +27,24 @@ of each `y`-coordinate is a sub-piece, tied to the coordinate by `y_canonicity`.
   of `Halo2.Gadgets.Utilities.LookupRangeCheck`, and `YCanonicity.Contract`) and the
   polynomials of its gates.
 
-One theorem is about each of the two, in the namespace of this module:
+- `YCanonicity.Gates` and `Gates` are what the gates and the lookups of the regions
+  state of the cells that each witnesses (`YCanonicity.Cells` and `Cells`): the gates of
+  `commit` (`Halo2.Gadgets.Sinsemilla.Commit.Gates`), the constraints of the range
+  checks, and `YCanonicity.Gates`, in the place of their contracts, with the
+  polynomials of the gates.
+
+Three theorems are about each of the two, in the namespace of this module:
 
 - `YCanonicity.sound` and `sound`, in `Orchard/Proofs/Sound/Gadgets/NoteCommit.lean`,
-  derive each contract from its constraints.
+  derive each contract from its constraints. `YCanonicity.Gates.constraints` and
+  `Gates.constraints`, beside them, derive each `Constraints` from its `Gates`, and
+  `YCanonicity.Gates.sound` and `Gates.sound` each contract.
+- `YCanonicity.complete` and `complete`, in
+  `Orchard/Proofs/Complete/Gadgets/NoteCommit.lean`, say that there are cells that
+  satisfy each `Gates`: for every `y`, with its low bit in the returned cell, and for
+  every pair of points, 64-bit value, `ρ`, `ψ`, and randomness whose commitment is a
+  point, with that point in the output cells. That the commitment is not `⊥` is the
+  one exceptional case.
 -/
 
 @[expose] public section
@@ -251,5 +265,241 @@ structure Constraints (S : ℕ → Point) (Q R : Point) (gd pkd : Fp × Fp) (v r
   h1_h0 : h1 * h0 = 0
   h1_z13_g : h1 * z13_g = 0
   h1_z13_g1_g2_prime : h1 * zgg' 13 = 0
+
+/-! ## The gates -/
+
+namespace YCanonicity
+
+/-- The cells that one `y_canonicity` witnesses, besides `y` and the returned `lsb`:
+the pieces `k_0`, `k_2`, and `k_3`, the values `j` and `j'` with their running sums,
+and the shifted cell and the fixed inverse of each short range check. -/
+structure Cells where
+  /-- Bits 1 to 9 of `y`. -/
+  k0 : Fp
+  /-- Bits 250 to 253 of `y`. -/
+  k2 : Fp
+  /-- Bit 254 of `y`. -/
+  k3 : Fp
+  /-- `j = lsb + 2 k_0 + 2^10 k_1`. -/
+  j : Fp
+  /-- `j' = j + 2^130 - t_P`. -/
+  j' : Fp
+  /-- The running sum of the range check of `j`. -/
+  zj : ℕ → Fp
+  /-- The running sum of the range check of `j'`. -/
+  zj' : ℕ → Fp
+  /-- The shifted cell of the short range check of `k_0`. -/
+  k0_shifted : Fp
+  /-- The fixed cell `2^(-9)` of the short range check of `k_0`. -/
+  k0_inv : Fp
+  /-- The shifted cell of the short range check of `k_2`. -/
+  k2_shifted : Fp
+  /-- The fixed cell `2^(-4)` of the short range check of `k_2`. -/
+  k2_inv : Fp
+
+/-- What the gates and the lookups of the regions of one `y_canonicity` state of its
+cells `w`, with `table` the table of the lookup range check. Where `Constraints` takes
+the range checks by their contracts, this has the lookups and the gate of each
+(`LookupRangeCheck.ShortRangeCheck.Constraints` and
+`LookupRangeCheck.RangeCheck.Constraints`). `Gates.constraints` derives `Constraints`
+from it. -/
+structure Gates (table : List Fp) (y lsb : Fp) (w : Cells) : Prop where
+  k0_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 9 table w.k0 w.k0_shifted w.k0_inv
+  k2_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 4 table w.k2 w.k2_shifted w.k2_inv
+  j_range : LookupRangeCheck.RangeCheck.Constraints 10 25 true table w.j w.zj
+  j_prime_range : LookupRangeCheck.RangeCheck.Constraints 10 13 false table w.j' w.zj'
+  lsb_bool : IsBool lsb
+  k3_check : IsBool w.k3
+  j_check : w.j - (lsb + w.k0 * 2 + w.zj 1 * 1024) = 0
+  y_check : y - (w.j + w.k2 * ((2 ^ 250 : ℕ) : Fp) + w.k3 * ((2 ^ 254 : ℕ) : Fp)) = 0
+  j_prime_check : w.j + ((2 ^ 130 : ℕ) : Fp) - -((2 ^ 254 : ℕ) : Fp) - w.j' = 0
+  k3_k2 : w.k3 * w.k2 = 0
+  k3_z13_j : w.k3 * w.zj 13 = 0
+  k3_z13_j_prime : w.k3 * w.zj' 13 = 0
+
+end YCanonicity
+
+/-- The cells that one `note_commit` witnesses, besides the cells of its inputs and of
+the returned point: the cells of its `commit`, the eight message pieces, the
+sub-pieces, the four shifted values with their running sums, the shifted cell and the
+fixed inverse of each short range check, and the cells of the two `y_canonicity`. -/
+structure Cells where
+  /-- The cells of `commit`. -/
+  commit : Commit.Cells
+  /-- The piece `a`, bits 0 to 249 of `x(g_d)`. -/
+  a : Fp
+  /-- The piece `b = b_0 ‖ b_1 ‖ b_2 ‖ b_3`. -/
+  b : Fp
+  /-- The piece `c`, bits 4 to 253 of `x(pk_d)`. -/
+  c : Fp
+  /-- The piece `d = d_0 ‖ d_1 ‖ d_2 ‖ d_3`. -/
+  d : Fp
+  /-- The piece `e = e_0 ‖ e_1`. -/
+  e : Fp
+  /-- The piece `f`, bits 4 to 253 of `ρ`. -/
+  f : Fp
+  /-- The piece `g = g_0 ‖ g_1 ‖ g_2`. -/
+  g : Fp
+  /-- The piece `h = h_0 ‖ h_1`, with four bits of padding. -/
+  h : Fp
+  /-- Bits 250 to 253 of `x(g_d)`. -/
+  b0 : Fp
+  /-- Bit 254 of `x(g_d)`. -/
+  b1 : Fp
+  /-- The low bit of `y(g_d)`. -/
+  b2 : Fp
+  /-- Bits 0 to 3 of `x(pk_d)`. -/
+  b3 : Fp
+  /-- Bit 254 of `x(pk_d)`. -/
+  d0 : Fp
+  /-- The low bit of `y(pk_d)`. -/
+  d1 : Fp
+  /-- Bits 0 to 7 of the value. -/
+  d2 : Fp
+  /-- Bits 58 to 63 of the value. -/
+  e0 : Fp
+  /-- Bits 0 to 3 of `ρ`. -/
+  e1 : Fp
+  /-- Bit 254 of `ρ`. -/
+  g0 : Fp
+  /-- Bits 0 to 8 of `ψ`. -/
+  g1 : Fp
+  /-- Bits 249 to 253 of `ψ`. -/
+  h0 : Fp
+  /-- Bit 254 of `ψ`. -/
+  h1 : Fp
+  /-- `a' = a + 2^130 - t_P`. -/
+  a' : Fp
+  /-- `b3_c' = b_3 + 2^4 c + 2^140 - t_P`. -/
+  bc' : Fp
+  /-- `e1_f' = e_1 + 2^4 f + 2^140 - t_P`. -/
+  ef' : Fp
+  /-- `g1_g2' = g_1 + 2^9 g_2 + 2^130 - t_P`. -/
+  gg' : Fp
+  /-- The running sum of the range check of `a'`. -/
+  za' : ℕ → Fp
+  /-- The running sum of the range check of `b3_c'`. -/
+  zbc' : ℕ → Fp
+  /-- The running sum of the range check of `e1_f'`. -/
+  zef' : ℕ → Fp
+  /-- The running sum of the range check of `g1_g2'`. -/
+  zgg' : ℕ → Fp
+  /-- The shifted cell of the short range check of `b_0`. -/
+  b0_shifted : Fp
+  /-- The fixed cell `2^(-4)` of the short range check of `b_0`. -/
+  b0_inv : Fp
+  /-- The shifted cell of the short range check of `b_3`. -/
+  b3_shifted : Fp
+  /-- The fixed cell `2^(-4)` of the short range check of `b_3`. -/
+  b3_inv : Fp
+  /-- The shifted cell of the short range check of `d_2`. -/
+  d2_shifted : Fp
+  /-- The fixed cell `2^(-8)` of the short range check of `d_2`. -/
+  d2_inv : Fp
+  /-- The shifted cell of the short range check of `e_0`. -/
+  e0_shifted : Fp
+  /-- The fixed cell `2^(-6)` of the short range check of `e_0`. -/
+  e0_inv : Fp
+  /-- The shifted cell of the short range check of `e_1`. -/
+  e1_shifted : Fp
+  /-- The fixed cell `2^(-4)` of the short range check of `e_1`. -/
+  e1_inv : Fp
+  /-- The shifted cell of the short range check of `g_1`. -/
+  g1_shifted : Fp
+  /-- The fixed cell `2^(-9)` of the short range check of `g_1`. -/
+  g1_inv : Fp
+  /-- The shifted cell of the short range check of `h_0`. -/
+  h0_shifted : Fp
+  /-- The fixed cell `2^(-5)` of the short range check of `h_0`. -/
+  h0_inv : Fp
+  /-- The cells of `y_canonicity` of `y(g_d)`. -/
+  gd_y : YCanonicity.Cells
+  /-- The cells of `y_canonicity` of `y(pk_d)`. -/
+  pkd_y : YCanonicity.Cells
+
+/-- What the gates and the lookups of the regions of one `note_commit` state of its
+cells `w`, with `T` the lookup table, `(xQ, yQ)` the coordinates of `Q`, and `coeff`
+and `zt` the fixed cells of the window table of `R`. Where `Constraints` takes
+`commit`, the range checks, and `y_canonicity` by their contracts, this has the gates
+of `commit` (`Commit.Gates`), the lookups and the gate of each range check
+(`LookupRangeCheck.ShortRangeCheck.Constraints` and
+`LookupRangeCheck.RangeCheck.Constraints`), and `YCanonicity.Gates`, over the first
+column of the table. The cells `z13_a`, `z13_c`, `z1_d`, `z13_f`, `z1_g`, and `z13_g` of
+the gates are the cells of the column of running sums of the hash on rows 13, 39, 52,
+71, 84, and 96. `Gates.constraints` derives `Constraints` from it. -/
+structure Gates (T : List (Fp × Fp × Fp)) (coeff : ℕ → ℕ → Fp) (zt : ℕ → Fp) (xQ yQ : Fp)
+    (gd pkd : Fp × Fp) (v rho psi : Fp) (k : ℕ → Fp) (cm : Fp × Fp) (w : Cells) : Prop where
+  /-- The gates of the regions of `commit`. -/
+  commit :
+    Commit.Gates T coeff zt xQ yQ
+      [(w.a, 25), (w.b, 1), (w.c, 25), (w.d, 6), (w.e, 1), (w.f, 25), (w.g, 25), (w.h, 1)] k
+      cm w.commit
+  b0_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 4 (T.map Prod.fst) w.b0 w.b0_shifted
+      w.b0_inv
+  b3_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 4 (T.map Prod.fst) w.b3 w.b3_shifted
+      w.b3_inv
+  d2_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 8 (T.map Prod.fst) w.d2 w.d2_shifted
+      w.d2_inv
+  e0_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 6 (T.map Prod.fst) w.e0 w.e0_shifted
+      w.e0_inv
+  e1_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 4 (T.map Prod.fst) w.e1 w.e1_shifted
+      w.e1_inv
+  g1_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 9 (T.map Prod.fst) w.g1 w.g1_shifted
+      w.g1_inv
+  h0_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 5 (T.map Prod.fst) w.h0 w.h0_shifted
+      w.h0_inv
+  gd_y : YCanonicity.Gates (T.map Prod.fst) gd.2 w.b2 w.gd_y
+  pkd_y : YCanonicity.Gates (T.map Prod.fst) pkd.2 w.d1 w.pkd_y
+  a_prime_range :
+    LookupRangeCheck.RangeCheck.Constraints 10 13 false (T.map Prod.fst) w.a' w.za'
+  b3_c_prime_range :
+    LookupRangeCheck.RangeCheck.Constraints 10 14 false (T.map Prod.fst) w.bc' w.zbc'
+  e1_f_prime_range :
+    LookupRangeCheck.RangeCheck.Constraints 10 14 false (T.map Prod.fst) w.ef' w.zef'
+  g1_g2_prime_range :
+    LookupRangeCheck.RangeCheck.Constraints 10 13 false (T.map Prod.fst) w.gg' w.zgg'
+  b1_bool : IsBool w.b1
+  d0_bool : IsBool w.d0
+  g0_bool : IsBool w.g0
+  h1_bool : IsBool w.h1
+  b_decomposition : w.b - (w.b0 + w.b1 * 16 + w.b2 * 32 + w.b3 * 64) = 0
+  d_decomposition : w.d - (w.d0 + w.d1 * 2 + w.d2 * 4 + w.commit.z 52 * 1024) = 0
+  e_decomposition : w.e - (w.e0 + w.e1 * 64) = 0
+  g_decomposition : w.g - (w.g0 + w.g1 * 2 + w.commit.z 84 * 1024) = 0
+  h_decomposition : w.h - (w.h0 + w.h1 * 32) = 0
+  gd_decomposition :
+    w.a + w.b0 * ((2 ^ 250 : ℕ) : Fp) + w.b1 * ((2 ^ 254 : ℕ) : Fp) - gd.1 = 0
+  a_prime_check : w.a + ((2 ^ 130 : ℕ) : Fp) - -((2 ^ 254 : ℕ) : Fp) - w.a' = 0
+  b1_b0 : w.b1 * w.b0 = 0
+  b1_z13_a : w.b1 * w.commit.z 13 = 0
+  b1_z13_a_prime : w.b1 * w.za' 13 = 0
+  pkd_decomposition : w.b3 + w.c * 16 + w.d0 * ((2 ^ 254 : ℕ) : Fp) - pkd.1 = 0
+  b3_c_prime_check :
+    w.b3 + w.c * 16 + ((2 ^ 140 : ℕ) : Fp) - -((2 ^ 254 : ℕ) : Fp) - w.bc' = 0
+  d0_z13_c : w.d0 * w.commit.z 39 = 0
+  d0_z14_b3_c_prime : w.d0 * w.zbc' 14 = 0
+  value_check : w.d2 + w.commit.z 52 * 256 + w.e0 * ((2 ^ 58 : ℕ) : Fp) - v = 0
+  rho_decomposition : w.e1 + w.f * 16 + w.g0 * ((2 ^ 254 : ℕ) : Fp) - rho = 0
+  e1_f_prime_check :
+    w.e1 + w.f * 16 + ((2 ^ 140 : ℕ) : Fp) - -((2 ^ 254 : ℕ) : Fp) - w.ef' = 0
+  g0_z13_f : w.g0 * w.commit.z 71 = 0
+  g0_z14_e1_f_prime : w.g0 * w.zef' 14 = 0
+  psi_decomposition :
+    w.g1 + w.commit.z 84 * 512 + w.h0 * ((2 ^ 249 : ℕ) : Fp) + w.h1 * ((2 ^ 254 : ℕ) : Fp) -
+      psi = 0
+  g1_g2_prime_check :
+    w.g1 + w.commit.z 84 * 512 + ((2 ^ 130 : ℕ) : Fp) - -((2 ^ 254 : ℕ) : Fp) - w.gg' = 0
+  h1_h0 : w.h1 * w.h0 = 0
+  h1_z13_g : w.h1 * w.commit.z 96 = 0
+  h1_z13_g1_g2_prime : w.h1 * w.zgg' 13 = 0
 
 end Orchard.Proofs.Gadgets.NoteCommit

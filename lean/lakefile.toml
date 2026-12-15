@@ -15,7 +15,7 @@ rev = "56a005855ea17e0b0958f73ec801ae140b0a1679"
 [[require]]
 name = "Halo2"
 git = "https://github.com/zcash/halo2"
-rev = "c17e4036ff542e9c75250cad8fd8c5649a7973a4"
+rev = "23fa8291d6b909652663ebff1efe51228236bd4f"
 subDir = "lean"
 
 [[lean_lib]]

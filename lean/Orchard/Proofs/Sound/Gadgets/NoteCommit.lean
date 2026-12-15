@@ -17,6 +17,10 @@ circuit.
   specification.
 - `Contract.of_windows` states the contract for a scalar whose windows the window
   cells are known to hold.
+- `YCanonicity.Gates.constraints` and `Gates.constraints` derive the constraints of
+  each from the gates and the lookups of its regions (`YCanonicity.Gates` and `Gates`),
+  by the `sound` of each instruction that it calls, and `YCanonicity.Gates.sound` and
+  `Gates.sound` each contract.
 -/
 
 @[expose] public section
@@ -72,6 +76,34 @@ theorem sound {y lsb k0 k2 k3 j j' : Fp} {zj zj' : ℕ → Fp}
   have hmod : y.val % 2 = L := by rw [hval]; omega
   unfold Contract
   rw [hmod, eL]
+
+/-- Cells that satisfy `Gates` satisfy `Constraints`, when the table of the lookup range
+check holds 10-bit words. -/
+theorem Gates.constraints {table : List Fp} {y lsb : Fp} {w : Cells}
+    (ht : RangeTable 10 table) (g : Gates table y lsb w) :
+    Constraints y lsb w.k0 w.k2 w.k3 w.j w.j' w.zj w.zj' where
+  k0_range :=
+    LookupRangeCheck.ShortRangeCheck.sound ht (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.k0_range
+  k2_range :=
+    LookupRangeCheck.ShortRangeCheck.sound ht (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.k2_range
+  j_range := LookupRangeCheck.RangeCheck.sound ht g.j_range
+  j_prime_range := LookupRangeCheck.RangeCheck.sound ht g.j_prime_range
+  lsb_bool := g.lsb_bool
+  k3_check := g.k3_check
+  j_check := g.j_check
+  y_check := g.y_check
+  j_prime_check := g.j_prime_check
+  k3_k2 := g.k3_k2
+  k3_z13_j := g.k3_z13_j
+  k3_z13_j_prime := g.k3_z13_j_prime
+
+/-- `sound` from the gates: cells that satisfy `Gates` establish the contract, when the
+table of the lookup range check holds 10-bit words. -/
+theorem Gates.sound {table : List Fp} {y lsb : Fp} {w : Cells}
+    (ht : RangeTable 10 table) (g : Gates table y lsb w) : Contract y lsb :=
+  YCanonicity.sound (g.constraints ht)
 
 end YCanonicity
 
@@ -306,5 +338,97 @@ theorem sound {S : ℕ → Point} {Q R : Point} {gd pkd : Fp × Fp} {v rho psi :
       i2lebsp_append_of_lt 250 _ _ hA, eW]
   rw [hbits, commit_congr_chunks (chunks_i2lebsp_pad hWlt), ← hpieces] at hC
   exact hc C hC
+
+/-- Cells that satisfy `Gates` satisfy `Constraints`, when the lookup table holds the
+generators `S`, `Q` is not the identity, and the fixed cells hold the window table of
+`R`, which has the group's order: the running sums of the pieces are the cells of the
+column of running sums of the hash on the rows of each piece. -/
+theorem Gates.constraints {S : ℕ → Point} {T : List (Fp × Fp × Fp)} {Q R : Point}
+    {coeff : ℕ → ℕ → Fp} {zt : ℕ → Fp} {gd pkd : Fp × Fp} {v rho psi : Fp} {k : ℕ → Fp}
+    {cm : Fp × Fp} {w : Cells}
+    (tbl : HashToPoint.GeneratorTable S T) (hQ0 : Q ≠ 0)
+    (W : MulFixed.WindowTable 84 R coeff zt) (order : Pasta.q • R = 0)
+    (g : Gates T coeff zt (coords Q).1 (coords Q).2 gd pkd v rho psi k cm w) :
+    Constraints S Q R gd pkd v rho psi k cm w.a w.b w.c w.d w.e w.f w.g w.h
+      ((List.range' 0 25).map w.commit.z) ((List.range' 25 1).map w.commit.z)
+      ((List.range' 26 25).map w.commit.z) ((List.range' 51 6).map w.commit.z)
+      ((List.range' 57 1).map w.commit.z) ((List.range' 58 25).map w.commit.z)
+      ((List.range' 83 25).map w.commit.z) ((List.range' 108 1).map w.commit.z)
+      w.b0 w.b1 w.b2 w.b3 w.d0 w.d1 w.d2 w.e0 w.e1 w.g0 w.g1 w.h0 w.h1
+      (w.commit.z 13) (w.commit.z 39) (w.commit.z 52) (w.commit.z 71) (w.commit.z 84)
+      (w.commit.z 96) w.a' w.bc' w.ef' w.gg' w.za' w.zbc' w.zef' w.zgg' where
+  commit_contract := Commit.Gates.sound tbl hQ0 W order (by simp) (by simp) g.commit
+  z13_a_copy := rfl
+  z13_c_copy := rfl
+  z1_d_copy := rfl
+  z13_f_copy := rfl
+  z1_g_copy := rfl
+  z13_g_copy := rfl
+  b0_range :=
+    LookupRangeCheck.ShortRangeCheck.sound tbl.rangeTable (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.b0_range
+  b3_range :=
+    LookupRangeCheck.ShortRangeCheck.sound tbl.rangeTable (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.b3_range
+  d2_range :=
+    LookupRangeCheck.ShortRangeCheck.sound tbl.rangeTable (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.d2_range
+  e0_range :=
+    LookupRangeCheck.ShortRangeCheck.sound tbl.rangeTable (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.e0_range
+  e1_range :=
+    LookupRangeCheck.ShortRangeCheck.sound tbl.rangeTable (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.e1_range
+  g1_range :=
+    LookupRangeCheck.ShortRangeCheck.sound tbl.rangeTable (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.g1_range
+  h0_range :=
+    LookupRangeCheck.ShortRangeCheck.sound tbl.rangeTable (by norm_num)
+      LookupRangeCheck.ShortRangeCheck.ten_bits g.h0_range
+  gd_y := g.gd_y.sound tbl.rangeTable
+  pkd_y := g.pkd_y.sound tbl.rangeTable
+  a_prime_range := LookupRangeCheck.RangeCheck.sound tbl.rangeTable g.a_prime_range
+  b3_c_prime_range := LookupRangeCheck.RangeCheck.sound tbl.rangeTable g.b3_c_prime_range
+  e1_f_prime_range := LookupRangeCheck.RangeCheck.sound tbl.rangeTable g.e1_f_prime_range
+  g1_g2_prime_range := LookupRangeCheck.RangeCheck.sound tbl.rangeTable g.g1_g2_prime_range
+  b1_bool := g.b1_bool
+  d0_bool := g.d0_bool
+  g0_bool := g.g0_bool
+  h1_bool := g.h1_bool
+  b_decomposition := g.b_decomposition
+  d_decomposition := g.d_decomposition
+  e_decomposition := g.e_decomposition
+  g_decomposition := g.g_decomposition
+  h_decomposition := g.h_decomposition
+  gd_decomposition := g.gd_decomposition
+  a_prime_check := g.a_prime_check
+  b1_b0 := g.b1_b0
+  b1_z13_a := g.b1_z13_a
+  b1_z13_a_prime := g.b1_z13_a_prime
+  pkd_decomposition := g.pkd_decomposition
+  b3_c_prime_check := g.b3_c_prime_check
+  d0_z13_c := g.d0_z13_c
+  d0_z14_b3_c_prime := g.d0_z14_b3_c_prime
+  value_check := g.value_check
+  rho_decomposition := g.rho_decomposition
+  e1_f_prime_check := g.e1_f_prime_check
+  g0_z13_f := g.g0_z13_f
+  g0_z14_e1_f_prime := g.g0_z14_e1_f_prime
+  psi_decomposition := g.psi_decomposition
+  g1_g2_prime_check := g.g1_g2_prime_check
+  h1_h0 := g.h1_h0
+  h1_z13_g := g.h1_z13_g
+  h1_z13_g1_g2_prime := g.h1_z13_g1_g2_prime
+
+/-- `sound` from the gates: cells that satisfy `Gates` establish the contract, under
+the hypotheses of `Gates.constraints`. -/
+theorem Gates.sound {S : ℕ → Point} {T : List (Fp × Fp × Fp)} {Q R : Point}
+    {coeff : ℕ → ℕ → Fp} {zt : ℕ → Fp} {gd pkd : Fp × Fp} {v rho psi : Fp} {k : ℕ → Fp}
+    {cm : Fp × Fp} {w : Cells}
+    (tbl : HashToPoint.GeneratorTable S T) (hQ0 : Q ≠ 0)
+    (W : MulFixed.WindowTable 84 R coeff zt) (order : Pasta.q • R = 0)
+    (g : Gates T coeff zt (coords Q).1 (coords Q).2 gd pkd v rho psi k cm w) :
+    Contract S Q R gd pkd v rho psi k cm :=
+  NoteCommit.sound (g.constraints tbl hQ0 W order)
 
 end Orchard.Proofs.Gadgets.NoteCommit

@@ -24,10 +24,20 @@ number less than `t_P`, where `p = 2^254 + t_P`.
   checks of `Halo2.Gadgets.Utilities.LookupRangeCheck`) and the polynomials of its
   gate.
 
-One theorem is about these, in the namespace of this module:
+- `Gates` is what the gates and the lookups of the regions state of the cells that the
+  gadget witnesses (`Cells`): the gates of `commit`
+  (`Halo2.Gadgets.Sinsemilla.Commit.Gates`) and the constraints of the range checks, in
+  the place of their contracts, with the polynomials of the gate.
+
+Three theorems are about these, in the namespace of this module:
 
 - `sound`, in `Orchard/Proofs/Sound/Gadgets/CommitIvk.lean`, derives the contract from
-  the constraints.
+  the constraints. `Gates.constraints`, beside it, derives `Constraints` from `Gates`,
+  and `Gates.sound` the contract.
+- `complete`, in `Orchard/Proofs/Complete/Gadgets/CommitIvk.lean`, says that there are
+  cells that satisfy `Gates`, with `Commit^ivk` in the output cell, for every `ak`,
+  `nk`, and randomness whose commitment is a point. That the commitment is not `⊥` is
+  the one exceptional case.
 -/
 
 @[expose] public section
@@ -91,5 +101,104 @@ structure Constraints (S : ℕ → Point) (Q R : Point) (ak nk : Fp) (k : ℕ �
   /-- "z14_b2_c_prime", with the cell of the range check of `b2_c'` that the gate's
   cell copies. -/
   z14_b2_c_prime : d1 * zbc' 14 = 0
+
+/-! ## The gates -/
+
+/-- The cells that one `commit_ivk` witnesses, besides `ak`, `nk`, and the window cells
+of the randomness: the cells of its `commit`, the four message pieces, the sub-pieces,
+the two shifted values `a'` and `b2_c'` with their running sums, the shifted cell and
+the fixed inverse of each short range check, and the cells of the output point of the
+commitment. -/
+structure Cells where
+  /-- The cells of `commit`. -/
+  commit : Sinsemilla.Commit.Cells
+  /-- The piece `a`, bits 0 to 249 of `ak`. -/
+  a : Fp
+  /-- The piece `b = b_0 ‖ b_1 ‖ b_2`. -/
+  b : Fp
+  /-- The piece `c`, bits 5 to 244 of `nk`. -/
+  c : Fp
+  /-- The piece `d = d_0 ‖ d_1`. -/
+  d : Fp
+  /-- Bits 250 to 253 of `ak`. -/
+  b0 : Fp
+  /-- Bit 254 of `ak`. -/
+  b1 : Fp
+  /-- Bits 0 to 4 of `nk`. -/
+  b2 : Fp
+  /-- Bits 245 to 253 of `nk`. -/
+  d0 : Fp
+  /-- Bit 254 of `nk`. -/
+  d1 : Fp
+  /-- `a' = a + 2^130 - t_P`. -/
+  a' : Fp
+  /-- `b2_c' = b_2 + 2^5 c + 2^140 - t_P`. -/
+  bc' : Fp
+  /-- The running sum of the range check of `a'`. -/
+  za' : ℕ → Fp
+  /-- The running sum of the range check of `b2_c'`. -/
+  zbc' : ℕ → Fp
+  /-- The shifted cell of the short range check of `b_0`. -/
+  b0_shifted : Fp
+  /-- The fixed cell `2^(-4)` of the short range check of `b_0`. -/
+  b0_inv : Fp
+  /-- The shifted cell of the short range check of `b_2`. -/
+  b2_shifted : Fp
+  /-- The fixed cell `2^(-5)` of the short range check of `b_2`. -/
+  b2_inv : Fp
+  /-- The shifted cell of the short range check of `d_0`. -/
+  d0_shifted : Fp
+  /-- The fixed cell `2^(-9)` of the short range check of `d_0`. -/
+  d0_inv : Fp
+  /-- The cells of the output point of `commit`. -/
+  out : Fp × Fp
+
+/-- What the gates and the lookups of the regions of one `commit_ivk` state of its
+cells `w`, with `T` the lookup table, `(xQ, yQ)` the coordinates of `Q`, and `coeff`
+and `zt` the fixed cells of the window table of `R`. Where `Constraints` takes `commit`
+and the range checks by their contracts, this has the gates of `commit`
+(`Sinsemilla.Commit.Gates`) and the lookups and the gate of each range check
+(`LookupRangeCheck.ShortRangeCheck.Constraints` and
+`LookupRangeCheck.RangeCheck.Constraints`), over the first column of the table. The
+cells `z13_a` and `z13_c` of the canonicity gate are the cells of the column of running
+sums of the hash on rows 13 and 39. `Gates.constraints` derives `Constraints` from
+it. -/
+structure Gates (T : List (Fp × Fp × Fp)) (coeff : ℕ → ℕ → Fp) (zt : ℕ → Fp) (xQ yQ : Fp)
+    (ak nk : Fp) (k : ℕ → Fp) (ivk : Fp) (w : Cells) : Prop where
+  /-- The gates of the regions of `commit`. -/
+  commit :
+    Sinsemilla.Commit.Gates T coeff zt xQ yQ [(w.a, 25), (w.b, 1), (w.c, 24), (w.d, 1)] k
+      w.out w.commit
+  ivk : ivk = w.out.1
+  b0_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 4 (T.map Prod.fst) w.b0 w.b0_shifted
+      w.b0_inv
+  b2_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 5 (T.map Prod.fst) w.b2 w.b2_shifted
+      w.b2_inv
+  d0_range :
+    LookupRangeCheck.ShortRangeCheck.Constraints 10 9 (T.map Prod.fst) w.d0 w.d0_shifted
+      w.d0_inv
+  a_prime_range :
+    LookupRangeCheck.RangeCheck.Constraints 10 13 false (T.map Prod.fst) w.a' w.za'
+  b2_c_prime_range :
+    LookupRangeCheck.RangeCheck.Constraints 10 14 false (T.map Prod.fst) w.bc' w.zbc'
+  b1_bool_check : IsBool w.b1
+  d1_bool_check : IsBool w.d1
+  b_decomposition_check : w.b - (w.b0 + w.b1 * 16 + w.b2 * 32) = 0
+  d_decomposition_check : w.d - (w.d0 + w.d1 * 512) = 0
+  ak_decomposition_check :
+    w.a + w.b0 * ((2 ^ 250 : ℕ) : Fp) + w.b1 * ((2 ^ 254 : ℕ) : Fp) - ak = 0
+  nk_decomposition_check :
+    w.b2 + w.c * 32 + w.d0 * ((2 ^ 245 : ℕ) : Fp) + w.d1 * ((2 ^ 254 : ℕ) : Fp) - nk = 0
+  b0_canon_check : w.b1 * w.b0 = 0
+  z13_a_check : w.b1 * w.commit.z 13 = 0
+  a_prime_check : w.a + ((2 ^ 130 : ℕ) : Fp) - (-((2 ^ 254 : ℕ) : Fp)) - w.a' = 0
+  z13_a_prime : w.b1 * w.za' 13 = 0
+  c0_canon_check : w.d1 * w.d0 = 0
+  z13_c_check : w.d1 * w.commit.z 39 = 0
+  b2_c_prime_check :
+    w.b2 + w.c * 32 + ((2 ^ 140 : ℕ) : Fp) - (-((2 ^ 254 : ℕ) : Fp)) - w.bc' = 0
+  z14_b2_c_prime : w.d1 * w.zbc' 14 = 0
 
 end Orchard.Proofs.Gadgets.CommitIvk
