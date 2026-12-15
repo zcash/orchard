@@ -7,9 +7,10 @@ specification to the circuits this crate proves and verifies.
 | --- | --- |
 | `Orchard/Spec/Action.lean` | The Action statement, as the protocol specification gives it. |
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
-| `Orchard/Proofs/<version>.lean` | Soundness of one circuit version for the Action statement: the soundness theorem. |
+| `Orchard/Proofs/<version>.lean` | Soundness of one circuit version for the Action statement, and the statement of its completeness: the soundness theorem, and the proposition `ActionComplete`. |
 | `Orchard/Proofs/` | What the theorems are stated with, and the definitions that the proofs read a circuit by (see "The layout of the proofs"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs. |
+| `Orchard/Proofs/Complete/` | What is proved towards completeness. |
 | `scripts/` | The scripts that write and check the generated and replayed modules of `Orchard/Proofs/`. |
 
 It builds on the halo2 Lean library, `Halo2` (see "The halo2 Lean library"), which
@@ -27,22 +28,23 @@ specification).
 To audit what is claimed, read `Orchard/Spec/Action.lean` against § 4.18.4 of the
 protocol specification, with the library definitions that its header lists, then
 `Orchard/Proofs/<version>.lean` for each circuit version, with the definitions of
-`Orchard/Proofs/View.lean` that its statement names, and then "What is
-assumed".
+`Orchard/Proofs/View.lean` and `Orchard/Proofs/Hypotheses.lean` that its statements
+name, and then "What is assumed".
 
 ## Circuit versions
 
-`Orchard/Proofs/<version>.lean` holds the soundness theorem of one version. It is
-stated with the Action statement, the declared values of an assignment (`view`), the
-relations between those values and the inputs of the statement (`View.Encodes` and
-`View.Decodes`), and the generators (`generators` of
-`Orchard/Proofs/Generators.lean`).
+`Orchard/Proofs/<version>.lean` holds, for one version, the soundness theorem and
+the statement of completeness, the proposition `ActionComplete`. Both are about the
+same Action statement, the same declared values (`view`), the same relations between
+those values and the inputs of the statement (`View.Encodes` and `View.Decodes`), and
+the same generators (`generators` of `Orchard/Proofs/Generators.lean`). Completeness
+takes one hypothesis, `NoExceptionalCase` (see "What is proved").
 
-| Transcription and `OrchardCircuitVersion` | Theorem of `Orchard/Proofs/<version>.lean` |
-| --- | --- |
-| `InsecurePreNu6_2` | `action_sound_of_anchored`: the Action statement, given the constraint the circuit is missing as a hypothesis. |
-| `FixedPostNu6_2` | `action_sound`: the Action statement. |
-| `PostNu6_3` | `action_sound`: the Action statement from NU6.3, which adds the `disableCrossAddress` input and the cross-address restriction. |
+| Transcription and `OrchardCircuitVersion` | Soundness | Statement of completeness |
+| --- | --- | --- |
+| `InsecurePreNu6_2` | `action_sound_of_anchored`: the Action statement, given the constraint the circuit is missing as a hypothesis. `AcceptsAnchored.statement` is the same over the pairs the circuit accepts with that constraint. | `ActionComplete`: the circuit accepts, with an assignment that satisfies the missing constraint, every pair that satisfies the Action statement and `NoExceptionalCase`. |
+| `FixedPostNu6_2` | `action_sound`: the Action statement. `Accepts.statement` is the same over the pairs the circuit accepts. | `ActionComplete`: the circuit accepts every pair that satisfies the Action statement and `NoExceptionalCase`. |
+| `PostNu6_3` | `action_sound` and `Accepts.statement`: the Action statement from NU6.3, which adds the `disableCrossAddress` input and the cross-address restriction. | `ActionComplete`, for the Action statement from NU6.3. |
 
 Each transcription is the whole circuit of one version, in the namespace
 `Orchard.Circuit.<version>`, with the circuit named `Action`. The three have the
@@ -67,27 +69,54 @@ under "What is assumed":
 > `aux`.
 
 This is the soundness direction: what the circuit accepts, the statement accepts.
-The converse is not proved.
+The witnesses of an assignment hold at most one auxiliary input
+(`View.Decodes.unique`), so the theorem is also stated as an inclusion: every primary
+and auxiliary input that the circuit accepts (`Accepts`) satisfies the Action
+statement (`Accepts.statement`).
+
+The converse, completeness, is stated under one hypothesis about the inputs:
+
+> For every primary and auxiliary input that satisfy the Action statement and meet
+> no exceptional case of Sinsemilla, some assignment satisfies the circuit, with
+> public input cells that encode the primary input and witnesses that hold the
+> auxiliary input.
+
+This is the proposition `ActionComplete` of `Orchard/Proofs/<version>.lean`. It
+takes the hypothesis `NoExceptionalCase` (`Orchard/Proofs/Hypotheses.lean`), which names the inputs on which no Sinsemilla
+hash is `⊥`: the statement requires nothing of a value that such a hash would have
+determined, and the circuit does not accept every such input. The header of that
+module lists, for each condition of the statement, what the circuit enforces
+besides. `Orchard/Proofs/Complete/HonestPath.lean` shows that the Merkle path that an
+honest prover computes meets the Merkle path condition of `NoExceptionalCase` when
+every one of its hashes is a point.
+
+### What is not proved
+
+`ActionComplete` is not proved of any version.
 
 ## The layout of the proofs
 
-`Orchard/Proofs/<version>.lean` is the whole interface of a version: the soundness
-theorem. Its proof is a call into `Orchard/Proofs/Sound/`. Everything else under
-`Orchard/Proofs/` is in one of two places.
+`Orchard/Proofs/<version>.lean` is the whole interface of a version: `Accepts`, the
+soundness theorem, and the statement of completeness. The proof of soundness is a
+call into `Orchard/Proofs/Sound/`. Everything else under `Orchard/Proofs/` is in one
+of three places.
 
 | Path | What it holds |
 | --- | --- |
 | `Orchard/Proofs/View.lean` | The declared values of a circuit in types shared by every version (`View`), and the relations `View.Decodes`, `View.Encodes`, and `View.EncodesNu6_3` that the theorems are stated with. |
+| `Orchard/Proofs/Hypotheses.lean` | `NoExceptionalCase`, the hypothesis of the completeness statements. |
 | `Orchard/Proofs/Generators.lean` | `generators`, the generators with the coordinates that the implementation has, and what the proofs need of them: each window table is that of its base, and the coordinates of the Sinsemilla generators are those of points of the curve. |
 | `Orchard/Proofs/Generators/` | The coordinates of the Sinsemilla generators and starting points, and a certificate for the window table of each fixed base, each with the check that the kernel evaluates. Generated. |
 | `Orchard/Proofs/Connect.lean` | The command `action_circuit_view`, which defines `view` for a transcription. |
 | `Orchard/Proofs/Gadgets/` | What is stated of the gadgets that are specific to Orchard: the `Contract` and `Constraints` of `Commit^ivk` and `NoteCommit` (see "How a gadget of Orchard is stated"), the equivalences that carry the library's Sinsemilla and Merkle definitions to the statement's, and the window tables of the Orchard fixed bases. |
 | `Orchard/Proofs/<version>/` | The definitions of one transcription (see "The definitions of a version"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs (see "The soundness proofs"). |
+| `Orchard/Proofs/Complete/` | What is proved towards completeness: `HonestPath.lean` shows that the Merkle path that an honest prover computes is a `MerklePathDefined` when every one of its hashes is a point. |
 
-A module belongs outside `Sound/` when it holds definitions, contracts, equalities,
-or equivalences. A lemma that derives a consequence from a constraint belongs in
-`Sound/`.
+A module belongs outside `Sound/` and `Complete/` when it holds definitions,
+contracts, equalities, or equivalences. A lemma that derives a consequence from a
+constraint belongs in `Sound/`. A lemma that constructs an assignment, or shows that
+one satisfies a constraint, belongs in `Complete/`.
 
 ### The definitions of a version
 
@@ -112,7 +141,8 @@ The proof has three layers.
   extension, from a list of facts about a circuit's declared values
   (`Orchard.Proofs.Facts` and `FactsNu6_3` in `Orchard/Proofs/Sound/Facts.lean`).
   `Orchard/Proofs/Sound/Decode.lean` shows that well-typed cells hold an auxiliary
-  input. Both are proved once and used by every circuit version.
+  input, and at most one (`View.Decodes.unique`). Both are proved once and used by
+  every circuit version.
 - The halo2 Lean library proves what the constraints of each halo2 chip instruction
   imply, without reference to a circuit. `Orchard/Proofs/Sound/Gadgets/` proves the
   same of what is specific to Orchard: the gates of `Commit^ivk` and `NoteCommit`
@@ -428,9 +458,9 @@ the gate of one row of the region and three equalities of the circuit:
    version, and `action_circuit_anchored` proves `anchored`. Copy
    `Orchard/Proofs/Sound/FixedPostNu6_2.lean` for a circuit with the same statement,
    or `Orchard/Proofs/Sound/PostNu6_3.lean` for one that extends it.
-5. Add `Orchard/Proofs/<version>.lean`, with the soundness theorem. Copy
-   `Orchard/Proofs/FixedPostNu6_2.lean` for a circuit with the same statement, or
-   `Orchard/Proofs/PostNu6_3.lean` for one that extends it.
+5. Add `Orchard/Proofs/<version>.lean`, with `Accepts`, the soundness theorem, and
+   `ActionComplete`. Copy `Orchard/Proofs/FixedPostNu6_2.lean` for a circuit with the
+   same statement, or `Orchard/Proofs/PostNu6_3.lean` for one that extends it.
 6. If the specification changes the statement, extend it in
    `Orchard/Spec/Action.lean` the way `ActionStatementNu6_3` extends
    `ActionStatement`.
