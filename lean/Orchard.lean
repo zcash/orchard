@@ -7,3 +7,4 @@ public import Orchard.Circuit.PostNu6_3
 public import Orchard.Proofs.InsecurePreNu6_2
 public import Orchard.Proofs.FixedPostNu6_2
 public import Orchard.Proofs.PostNu6_3
+public import Orchard.Proofs.Complete.HonestPath

@@ -10,8 +10,9 @@ Each circuit version is transcribed into its own namespace, so the same declared
 value has a different Lean type in each. A `View` gathers the declared values of
 one circuit into types shared by all. `View.Decodes` says that the witnesses of a
 view hold an auxiliary input, and `View.Encodes` that its public inputs are the
-encoding of a primary input. The soundness theorem of each circuit version
-(`Orchard/Proofs/<version>.lean`) is stated with these three.
+encoding of a primary input. The soundness theorem and the completeness statement
+of each circuit version (`Orchard/Proofs/<version>.lean`) are both stated with these
+three.
 
 `Orchard/Proofs/Connect.lean` builds the view of a transcription.
 -/
