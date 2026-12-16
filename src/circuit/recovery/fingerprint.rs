@@ -1,0 +1,162 @@
+//! Feature-gated Recovery fixtures for Hinoki verifier fingerprints.
+//!
+//! # What these fixtures do and do not establish
+//!
+//! Each capture runs the deployed Hinoki verifier once, on the pinned Recovery key, and
+//! exports what it did as a Lean fixture: the bytes that each transcript hashed, the
+//! proof-of-work and Merkle checks, and the claims that each stage handed to the next. The
+//! exporter first checks every recorded hash against the `blake3` crate. A fixture lets a
+//! Lean model be checked against one concrete Rust verifier run. It is not a soundness proof
+//! of the verifier.
+//!
+//! * The honest capture runs on the stored proof test case, so it needs no prover and
+//!   regenerates byte for byte. Its fixture names the key by the digest that
+//!   `circuit_description_ironwood_recovery` pins.
+//! * Hinoki's verifier stops at the first check that fails. A rejected capture therefore ends
+//!   at that check, and each one here changes the stored proof in one place: the nonce of the
+//!   first proof of work, or the salt of the last opened row.
+//!
+//! Set the `ORCHARD_LEAN_RECOVERY_*_OUT` variable of a driver to write its fixture. Without it
+//! the driver still runs the capture and its assertions.
+//!
+//! ```text
+//! ORCHARD_LEAN_RECOVERY_FIXTURE_OUT=Fixture.lean \
+//!   cargo test --release --locked --lib --features recovery-fingerprint \
+//!   circuit::recovery::fingerprint::recovery_fingerprint_capture
+//! ```
+
+use alloc::{string::String, vec::Vec};
+use std::fs;
+
+use ff::PrimeField;
+
+use super::{proof::RecoveryKey, testing::join_split_fixture, Fp, FIELD_BYTES};
+
+/// The name that the fixtures carry for this circuit.
+pub(super) const CIRCUIT_ID: &str = "IronwoodRecovery";
+
+/// The offset of the nonce of the first proof of work: it follows the root, the mixer seed and
+/// the binding values, which are 32 bytes each.
+const NONCE_OFFSET: usize = 96;
+
+/// The pinned key with the public inputs and the proof of the stored test case.
+fn stored_case() -> (RecoveryKey, Vec<Vec<Fp>>, Vec<u8>) {
+    let (circuit, instance) = join_split_fixture();
+    let circuit = circuit.with_blake2b::<true>();
+    // `from_circuit` fails unless the compiled key has the pinned digest.
+    let key = RecoveryKey::from_circuit(&circuit).expect("the pinned Recovery key");
+    let instances = instance.to_halo2_instance();
+    let case = include_bytes!("../../circuit_data/circuit_proof_test_case_ironwood_recovery.bin");
+    let (anchor, case) = case.split_at(instance.anchor.root.len());
+    assert_eq!(anchor, instance.anchor.root, "pinned anchor changed");
+    let public_len = instances.iter().map(Vec::len).sum::<usize>() * FIELD_BYTES;
+    let (public, proof) = case.split_at(public_len);
+    let mut fields = public.chunks_exact(FIELD_BYTES).map(|bytes| {
+        Fp::from_repr_vartime(bytes.try_into().unwrap()).expect("canonical public input")
+    });
+    let stored: Vec<Vec<Fp>> = instances
+        .iter()
+        .map(|column| fields.by_ref().take(column.len()).collect())
+        .collect();
+    assert_eq!(stored, instances, "pinned public inputs changed");
+    (key, instances, proof.to_vec())
+}
+
+/// Write a fixture to the path that `variable` names, if it is set.
+fn write_if_requested(variable: &str, fixture: &str) {
+    if let Some(path) = std::env::var_os(variable) {
+        fs::write(&path, fixture).expect("write the Lean fixture");
+    }
+}
+
+/// The verifier accepts the stored proof.
+///
+/// ```text
+/// ORCHARD_LEAN_RECOVERY_FIXTURE_OUT=Fixture.lean \
+///   cargo test --release --locked --lib --features recovery-fingerprint \
+///   circuit::recovery::fingerprint::recovery_fingerprint_capture
+/// ```
+#[test]
+fn recovery_fingerprint_capture() {
+    let (key, instances, proof) = stored_case();
+    let fixture = key.dump_lean_fixture_honest(
+        "PQZcash.Hinoki.Fixtures.Recovery.Honest",
+        &instances,
+        &proof,
+    );
+    // The fixture names the key by the digest that the circuit description pins.
+    let pinned = include_bytes!("../../circuit_data/circuit_description_ironwood_recovery");
+    assert!(fixture.contains(&format!("keyDigest := \"{}\"", hex::encode(pinned))));
+    // The capture is a function of the key, the public inputs and the proof.
+    assert_eq!(
+        fixture,
+        key.dump_lean_fixture_honest(
+            "PQZcash.Hinoki.Fixtures.Recovery.Honest",
+            &instances,
+            &proof
+        ),
+    );
+    write_if_requested("ORCHARD_LEAN_RECOVERY_FIXTURE_OUT", &fixture);
+}
+
+/// The verifier rejects the stored proof with another nonce, at the first proof of work.
+///
+/// ```text
+/// ORCHARD_LEAN_RECOVERY_REJECTED_WORK_FIXTURE_OUT=Fixture.lean \
+///   cargo test --release --locked --lib --features recovery-fingerprint \
+///   circuit::recovery::fingerprint::recovery_fingerprint_capture_rejected_work
+/// ```
+#[test]
+fn recovery_fingerprint_capture_rejected_work() {
+    let (key, instances, mut proof) = stored_case();
+    proof[NONCE_OFFSET] ^= 1;
+    let fixture = key.dump_lean_fixture_rejected(
+        "PQZcash.Hinoki.Fixtures.Recovery.RejectedWork",
+        &instances,
+        &proof,
+    );
+    write_if_requested("ORCHARD_LEAN_RECOVERY_REJECTED_WORK_FIXTURE_OUT", &fixture);
+}
+
+/// The verifier rejects the stored proof with another salt for the last opened row, at the
+/// Merkle check of that row.
+///
+/// ```text
+/// ORCHARD_LEAN_RECOVERY_REJECTED_OPENING_FIXTURE_OUT=Fixture.lean \
+///   cargo test --release --locked --lib --features recovery-fingerprint \
+///   circuit::recovery::fingerprint::recovery_fingerprint_capture_rejected_opening
+/// ```
+#[test]
+fn recovery_fingerprint_capture_rejected_opening() {
+    let (key, instances, mut proof) = stored_case();
+    // The proof ends with the salts of the rows opened at the last level.
+    *proof.last_mut().unwrap() ^= 1;
+    let fixture = key.dump_lean_fixture_rejected(
+        "PQZcash.Hinoki.Fixtures.Recovery.RejectedOpening",
+        &instances,
+        &proof,
+    );
+    write_if_requested(
+        "ORCHARD_LEAN_RECOVERY_REJECTED_OPENING_FIXTURE_OUT",
+        &fixture,
+    );
+}
+
+/// Each exporter refuses a run of the other kind, so a fixture cannot claim the wrong mode.
+#[test]
+fn recovery_fingerprint_exporters_check_their_mode() {
+    let (key, instances, proof) = stored_case();
+    let mut rejected = proof.clone();
+    rejected[NONCE_OFFSET] ^= 1;
+    let honest_on_rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        key.dump_lean_fixture_honest("PQZcash.Hinoki.Fixtures.Test", &instances, &rejected)
+    }));
+    assert!(honest_on_rejected.is_err());
+    let rejected_on_honest = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        key.dump_lean_fixture_rejected("PQZcash.Hinoki.Fixtures.Test", &instances, &proof)
+    }));
+    assert!(rejected_on_honest.is_err());
+    // A capture that panicked must not leave a session recording.
+    let _: String =
+        key.dump_lean_fixture_honest("PQZcash.Hinoki.Fixtures.Test", &instances, &proof);
+}

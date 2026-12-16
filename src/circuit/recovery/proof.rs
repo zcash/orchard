@@ -165,6 +165,42 @@ impl RecoveryKey {
         HinokiProof::from_bytes(&self.key, bytes)
     }
 
+    /// Export one accepting run of the verifier as a Lean fixture.
+    #[cfg(all(test, feature = "recovery-fingerprint"))]
+    pub(super) fn dump_lean_fixture_honest(
+        &self,
+        lean_namespace: &str,
+        instances: &[Vec<Fp>],
+        proof: &[u8],
+    ) -> String {
+        let instances = instance_refs(instances);
+        assert!(self.check_instance(&instances), "invalid public inputs");
+        self.key.dump_hinoki_lean_fixture_honest(
+            lean_namespace,
+            super::fingerprint::CIRCUIT_ID,
+            &instances,
+            proof,
+        )
+    }
+
+    /// Export one rejecting run of the verifier as a Lean fixture.
+    #[cfg(all(test, feature = "recovery-fingerprint"))]
+    pub(super) fn dump_lean_fixture_rejected(
+        &self,
+        lean_namespace: &str,
+        instances: &[Vec<Fp>],
+        proof: &[u8],
+    ) -> String {
+        let instances = instance_refs(instances);
+        assert!(self.check_instance(&instances), "invalid public inputs");
+        self.key.dump_hinoki_lean_fixture_rejected(
+            lean_namespace,
+            super::fingerprint::CIRCUIT_ID,
+            &instances,
+            proof,
+        )
+    }
+
     /// Return the digest of the complete key, which the pinned circuit description stores.
     pub(super) fn key_digest(&self) -> [u8; 32] {
         self.key.key_digest()

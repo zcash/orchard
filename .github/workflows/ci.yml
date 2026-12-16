@@ -70,6 +70,10 @@ jobs:
           cargo add --manifest-path "$consumer/Cargo.toml" --path . --features recovery-circuit
       - name: Run tests
         run: cargo test --release --features recovery-circuit --lib circuit::recovery --verbose
+      # The capture drivers run the verifier on the stored proof, so they need no prover.
+      # Each checks its capture against the blake3 crate and that it is deterministic.
+      - name: Run the Recovery verifier capture drivers
+        run: cargo test --release --features recovery-fingerprint --lib circuit::recovery::fingerprint --verbose
       - name: Verify working directory is clean
         run: git diff --exit-code
 
