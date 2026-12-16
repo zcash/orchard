@@ -10,6 +10,7 @@ specification to the circuits this crate proves and verifies.
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
 | `Orchard/Circuit/IronwoodRecovery.lean` | The transcription of the IronwoodJoinSplit circuit, which recovers ZIP 2005 notes. Generated. |
 | `Orchard/Proofs/IronwoodRecovery/`, `Orchard/Proofs/Sound/IronwoodRecovery/` | The components of the IronwoodJoinSplit circuit that are read as contracts of the halo2 Lean library so far: complete addition, variable-base multiplication, the Poseidon hash, the multiplexer, the lookup range check, the reduction chip, and the fixed-base multiplication, Sinsemilla hash, and Sinsemilla commitment of the complete-curve chip. No theorem about the circuit as a whole is proved yet. |
+| `Orchard/Proofs/Complete/IronwoodRecovery/` | The components of the IronwoodJoinSplit circuit that are proved satisfiable so far: `reduce`, `require_base_words`, and `base_words` of the reduction chip, each with cells that hold its honest input and output. |
 | `Orchard/Proofs/<version>.lean` | Soundness and completeness of one circuit version for the Action statement: the soundness theorem, and the completeness theorem. |
 | `Orchard/Proofs/` | What the theorems are stated with, and what the soundness and completeness proofs share (see "The layout of the proofs"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs. |
