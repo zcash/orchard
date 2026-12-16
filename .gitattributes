@@ -16,6 +16,7 @@ lean/Orchard/Proofs/Sound/IronwoodRecovery/Reduction/Regions.lean linguist-gener
 lean/Orchard/Proofs/IronwoodRecovery/WindowTables.lean linguist-generated=true
 lean/Orchard/Proofs/Sound/IronwoodRecovery/CompleteCurve/Regions.lean linguist-generated=true
 lean/Orchard/Proofs/Sound/IronwoodRecovery/CompleteCurve/SinsemillaRegions.lean linguist-generated=true
+lean/Orchard/Proofs/Complete/IronwoodRecovery/CompleteCurve/Regions.lean linguist-generated=true
 lean/Orchard/Proofs/InsecurePreNu6_2/** linguist-generated=true
 lean/Orchard/Proofs/InsecurePreNu6_2/View.lean linguist-generated=false
 lean/Orchard/Proofs/Sound/InsecurePreNu6_2/** linguist-generated=true

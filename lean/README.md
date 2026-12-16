@@ -10,7 +10,7 @@ specification to the circuits this crate proves and verifies.
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
 | `Orchard/Circuit/IronwoodRecovery.lean` | The transcription of the IronwoodJoinSplit circuit, which recovers ZIP 2005 notes. Generated. |
 | `Orchard/Proofs/IronwoodRecovery/`, `Orchard/Proofs/Sound/IronwoodRecovery/` | The components of the IronwoodJoinSplit circuit that are read as contracts of the halo2 Lean library so far: complete addition, variable-base multiplication, the Poseidon hash, the multiplexer, the lookup range check, the reduction chip, and the fixed-base multiplication, Sinsemilla hash, and Sinsemilla commitment of the complete-curve chip. No theorem about the circuit as a whole is proved yet. |
-| `Orchard/Proofs/Complete/IronwoodRecovery/` | The components of the IronwoodJoinSplit circuit that are proved satisfiable so far: `reduce`, `require_base_words`, and `base_words` of the reduction chip, each with cells that hold its honest input and output. |
+| `Orchard/Proofs/Complete/IronwoodRecovery/` | The components of the IronwoodJoinSplit circuit that are proved satisfiable so far: `reduce`, `require_base_words`, and `base_words` of the reduction chip, and `multiply`, `sinsemilla_hash`, `blind`, and `sinsemilla_commit` of the complete-curve chip, each with cells that hold its honest input and output. |
 | `Orchard/Proofs/<version>.lean` | Soundness and completeness of one circuit version for the Action statement: the soundness theorem, and the completeness theorem. |
 | `Orchard/Proofs/` | What the theorems are stated with, and what the soundness and completeness proofs share (see "The layout of the proofs"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs. |
@@ -487,8 +487,9 @@ python3 scripts/proofgen/commit_ivk_region_gen.py <version>
 python3 scripts/proofgen/notecommit_complete_gen.py <version>
 ```
 
-The IronwoodJoinSplit circuit has four generated modules, each of which reads
-regions and components of the transcription as contracts of the halo2 Lean library:
+The IronwoodJoinSplit circuit has five generated modules. Four read regions and
+components of the transcription as contracts of the halo2 Lean library, and the last
+proves components satisfiable:
 
 - `Orchard/Proofs/Sound/IronwoodRecovery/Reduction/Regions.lean`: the regions, the
   namespaces, and the components of the reduction chip.
@@ -499,6 +500,9 @@ regions and components of the transcription as contracts of the halo2 Lean libra
   fixed-base multiplication of the complete-curve chip.
 - `Orchard/Proofs/Sound/IronwoodRecovery/CompleteCurve/SinsemillaRegions.lean`: every
   `sinsemilla_hash`, `blind`, and `sinsemilla_commit` of the complete-curve chip.
+- `Orchard/Proofs/Complete/IronwoodRecovery/CompleteCurve/Regions.lean`: the cells of
+  every component of the complete-curve chip, and that every honest input has cells
+  that satisfy the component.
 
 After regenerating that transcription:
 
@@ -541,7 +545,7 @@ take a `<version>` are for the Action circuit.
 | `scripts/proofgen/commit_ivk_region_gen.py <version>` | `Ivk/CommitHashRegion.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` region of `Commit^ivk`, with its shape. | `commit_ivk_region_gen.py --check <version>` |
 | `scripts/proofgen/notecommit_complete_gen.py <version>` | `NoteCommit/HashRegion.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` regions of the two note commitments, each with its shape. | `notecommit_complete_gen.py --check <version>` |
 | `scripts/proofgen/reduction_gen.py` | `Reduction/Regions.lean` of `Orchard/Proofs/Sound/IronwoodRecovery/`: for the reduction chip of the IronwoodJoinSplit circuit, the bound of every range-checked word, the rows of every integer equality, and the contract of every call of `reduce`, `require_base_words`, and `base_words`. | `reduction_gen.py --check`, which also checks the modulus of each `reduce`, and that each integer equality multiplies and adds the limbs that the instruction lays out. |
-| `scripts/proofgen/complete_curve_gen.py` | `Orchard/Proofs/IronwoodRecovery/WindowTables.lean`, and `CompleteCurve/Regions.lean` and `CompleteCurve/SinsemillaRegions.lean` of `Orchard/Proofs/Sound/IronwoodRecovery/`: for the complete-curve chip of the IronwoodJoinSplit circuit, the window table and the contract of every call of `multiply`, and the contract of every call of `sinsemilla_hash`, `blind`, and `sinsemilla_commit`. | `complete_curve_gen.py --check`, which also checks every entry of each window table against the multiples of its fixed base in `src/constants/fixed_bases`, and the initial point of each hash against the constants of `src/constants/sinsemilla.rs`. |
+| `scripts/proofgen/complete_curve_gen.py` | `Orchard/Proofs/IronwoodRecovery/WindowTables.lean`, `CompleteCurve/Regions.lean` and `CompleteCurve/SinsemillaRegions.lean` of `Orchard/Proofs/Sound/IronwoodRecovery/`, and `CompleteCurve/Regions.lean` of `Orchard/Proofs/Complete/IronwoodRecovery/`: for the complete-curve chip of the IronwoodJoinSplit circuit, the window table, the contract, and the converse of every call of `multiply`, and the contract and the converse of every call of `sinsemilla_hash`, `blind`, and `sinsemilla_commit`. | `complete_curve_gen.py --check`, which also checks every entry of each window table against the multiples of its fixed base in `src/constants/fixed_bases`, and the initial point of each hash against the constants of `src/constants/sinsemilla.rs`. |
 | `scripts/proofgen/valuecommit_gen_tables.py <version>` | `Gadgets/MulFixed/ValueCommitV.lean` and `ValueCommitR.lean`. | `valuecommit_gen_tables.py <version> --check` |
 | `scripts/proofgen/commit_ivk_gen_table.py <version>` | `Gadgets/MulFixed/CommitIvkR.lean`. | `commit_ivk_gen_table.py <version> --check` |
 | `scripts/proofgen/notecommit_gen_table.py <version>` | `Gadgets/MulFixed/NoteCommitR.lean`. | `notecommit_gen_table.py <version> --check` |
