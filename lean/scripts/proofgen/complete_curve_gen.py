@@ -1,0 +1,851 @@
+#!/usr/bin/env python3
+"""Generate the regions of the instructions of the complete-curve chip for the soundness
+proofs.
+
+Usage, from any directory:
+
+    python3 lean/scripts/proofgen/complete_curve_gen.py [--check] [<Circuit>]
+
+where `<Circuit>` is `IronwoodRecovery` (the default). It reads
+`Orchard/Circuit/<Circuit>.lean` and writes three modules:
+
+- `Orchard/Proofs/<Circuit>/WindowTables.lean`: for every component
+  `ecc.complete_curve.multiply`, `table`, the numbers that its window regions fix, one
+  row of 32 for each window: for each mask of the four scalar bits in turn, the
+  coefficient of the `x`-coordinate and then that of the `y`-coordinate.
+- `Orchard/Proofs/Sound/<Circuit>/CompleteCurve/Regions.lean`, which imports the
+  hand-written `Orchard/Proofs/Sound/<Circuit>/CompleteCurve.lean`: for every shape of a
+  window region, `region`, that it is a window of its table; and for every component,
+  `win` and `add`, its window regions and the regions of its incomplete additions by
+  number, `regions`, that they are the regions of a call of `multiply`, and `contract`,
+  the contract of the instruction.
+- `Orchard/Proofs/Sound/<Circuit>/CompleteCurve/SinsemillaRegions.lean`, which imports
+  the module above and the hand-written
+  `Orchard/Proofs/Sound/<Circuit>/CompleteCurve/Sinsemilla.lean`: for every component
+  `ecc.complete_curve.sinsemilla_hash`, `sym`, its symbol regions by number, `regions`,
+  that they and its additions region are the regions of a call of `sinsemilla_hash`, and
+  `contract`; and for every component `ecc.complete_curve.blind` and
+  `ecc.complete_curve.sinsemilla_commit`, `contract`.
+
+The modules are generated because they spell what only the transcription knows: the
+numbers that each window region fixes, and the names of the regions of each call and of
+the copies between them.
+
+Each table is a window table of one of the fixed bases of `src/constants/fixed_bases`,
+which the script finds by computation and names in the documentation of the table. The
+initial point of each hash is one of the constants of `src/constants/sinsemilla.rs`,
+which the script finds and names in the same way.
+
+With `--check`, nothing is written: the exit code is 1 if a file is not what the
+transcription renders to. It then also checks by computation every entry of every table
+against the multiples of its base (what `Multiply.WindowTable 63` of the halo2 Lean
+library states), and prints one line for each table and for each initial point. The exit code is 2 if the
+transcription is not of the form that this script expects.
+"""
+import argparse
+import os
+import re
+import sys
+
+sys.dont_write_bytecode = True  # Leave no `__pycache__` next to the scripts.
+from reduction_gen import LEAN, Transcription, TranscriptionError, expect, wrap  # noqa: E402
+
+COMPONENT = "ecc.complete_curve.multiply"
+WINDOW = "select fixed-base window"
+ADDITION = "incomplete fixed-base addition"
+LAST = "complete scalar addition"
+WINDOWS = 64
+MASKS = 16
+# The columns of a window region (see `Orchard/Proofs/Sound/<Circuit>/CompleteCurve.lean`).
+BIT_COLUMN, COEFFICIENT_COLUMN, POINT_COLUMNS = 5, 13, (1, 2)
+
+P = 0x40000000000000000000000000000000224698fc094cf91b992d30ed00000001
+ORDER = 0x40000000000000000000000000000000224698fc0994a8dd8c46eb2100000001
+# The fixed bases, by the file of `src/constants/fixed_bases` that holds each, with the
+# name of each in the documentation.
+BASES = {
+    "spend_auth_g": "the spend authorization base `𝒢^Orchard`",
+    "commit_ivk_r": "the randomness base of `Commit^ivk`",
+    "note_commit_r": "the randomness base of `NoteCommit^Orchard`",
+    "nullifier_k": "the nullifier base `𝒦^Orchard`",
+    "value_commit_r": "the randomness base of `ValueCommit^Orchard`",
+    "value_commit_v": "the value base of `ValueCommit^Orchard`",
+}
+
+
+def add(a, b):
+    """The sum of two points of Pallas, each a pair of coordinates or `None`."""
+    if a is None:
+        return b
+    if b is None:
+        return a
+    if a[0] == b[0]:
+        if (a[1] + b[1]) % P == 0:
+            return None
+        slope = 3 * a[0] * a[0] * pow(2 * a[1], -1, P) % P
+    else:
+        slope = (a[1] - b[1]) * pow(a[0] - b[0], -1, P) % P
+    x = (slope * slope - a[0] - b[0]) % P
+    return (x, (slope * (a[0] - x) - a[1]) % P)
+
+
+def negate(a):
+    return None if a is None else (a[0], -a[1] % P)
+
+
+def multiple(k, a):
+    k %= ORDER
+    out = None
+    while k:
+        if k & 1:
+            out = add(out, a)
+        a = add(a, a)
+        k >>= 1
+    return out
+
+
+def byte_pairs(path, pattern):
+    """The pairs of field elements that a Rust file holds as pairs of byte arrays, by the
+    name that `pattern` captures."""
+    with open(path, encoding="utf-8") as source:
+        text = source.read()
+    found = {}
+    for constant in re.finditer(
+            r"pub const %s: \(\[u8; 32\], \[u8; 32\]\) = \((.*?)\);" % pattern, text, re.S):
+        numbers = [int(n) for n in re.findall(r"\d+", constant.group(2))]
+        expect(len(numbers) == 64, "%s is not two field elements" % constant.group(1))
+        x = int.from_bytes(bytes(numbers[:32]), "little")
+        y = int.from_bytes(bytes(numbers[32:]), "little")
+        expect((y * y - x ** 3 - 5) % P == 0, "%s is not a point" % constant.group(1))
+        found[constant.group(1)] = (x, y)
+    return found
+
+
+def bases():
+    """The coordinates of each fixed base, by name."""
+    directory = os.path.join(os.path.dirname(LEAN), "src", "constants", "fixed_bases")
+    found = {}
+    for name in BASES:
+        constant = byte_pairs(os.path.join(directory, name + ".rs"), "(GENERATOR)")
+        expect(len(constant) == 1, "no generator in %s.rs" % name)
+        found[name] = constant["GENERATOR"]
+    return found
+
+
+def initial_points():
+    """The coordinates of each initial point of Sinsemilla, by the name of its constant."""
+    return byte_pairs(os.path.join(os.path.dirname(LEAN), "src", "constants", "sinsemilla.rs"),
+                      r"(Q_\w+)")
+
+
+def entry(row, digit):
+    """The point at a digit of a window, from the coefficients of the window."""
+    x = sum(row[2 * mask] for mask in range(MASKS) if mask & ~digit == 0) % P
+    y = sum(row[2 * mask + 1] for mask in range(MASKS) if mask & ~digit == 0) % P
+    return None if (x, y) == (0, 0) else (x, y)
+
+
+def base_of(table, points):
+    """The name of the fixed base that a table is of: the entry of the digit 1 of window
+    0 less that of the digit 0."""
+    generator = add(entry(table[0], 1), negate(entry(table[0], 0)))
+    found = [name for name, point in points.items() if point == generator]
+    expect(len(found) == 1, "a window table is of no fixed base")
+    return found[0]
+
+
+def check_table(table, generator):
+    """Whether every entry of a table is the multiple of the generator that
+    `Multiply.WindowTable 63` states."""
+    offset = sum(2 * 16 ** j for j in range(WINDOWS - 1))
+    power = generator
+    for window, row in enumerate(table):
+        last = window == WINDOWS - 1
+        point = multiple(-offset, generator) if last else add(power, power)
+        for digit in range(MASKS):
+            if entry(row, digit) != point:
+                return False
+            point = add(point, power)
+        for _ in range(4):
+            power = add(power, power)
+    return True
+
+
+def number(name):
+    """The number that ends the name of a shape or of a cell, with 0 for none."""
+    found = re.search(r" #(\d+)»$", name)
+    return int(found.group(1)) if found else 0
+
+
+def numbered(stem, index):
+    return "«%s»" % stem if index == 0 else "«%s #%d»" % (stem, index)
+
+
+def read_shape(t, shape):
+    """The 32 numbers that a window shape fixes, and the positions of its scalar bits
+    that it fixes to zero."""
+    cells = t.cells.get(shape, {})
+    for index in range(2 * MASKS):
+        expect(cells.get(numbered("fixed-base window coefficient", index))
+               == ("fixed", COEFFICIENT_COLUMN + index, 0),
+               "shape %s does not hold coefficient %d where expected" % (shape, index))
+    expect(cells.get("«selected x»") == ("advice", POINT_COLUMNS[0], 0)
+           and cells.get("«selected y»") == ("advice", POINT_COLUMNS[1], 0),
+           "shape %s does not hold its point where expected" % shape)
+    row, padding = [None] * (2 * MASKS), {}
+    for field, kind in t.fields("Shape." + shape):
+        fixed = re.fullmatch(r"Cell\.%s\.(«[^»]*») r = (\d+)" % re.escape(shape), kind)
+        if fixed is None:
+            expect(field == "«select a fixed-base window @ 0»",
+                   "shape %s has the field %s" % (shape, field))
+            continue
+        cell, value = fixed.group(1), int(fixed.group(2))
+        if cell.startswith("«fixed-base window coefficient"):
+            row[number(cell)] = value
+        else:
+            expect(cell.startswith("«padding scalar bit") and value == 0,
+                   "shape %s fixes the cell %s" % (shape, cell))
+            kind_, column, offset = cells[cell]
+            expect(kind_ == "advice" and offset == 0 and 0 <= column - BIT_COLUMN < 4,
+                   "shape %s pads a cell that is not a scalar bit" % shape)
+            padding[column - BIT_COLUMN] = cell
+    expect(all(value is not None for value in row), "shape %s does not fix 32 numbers" % shape)
+    return row, padding
+
+
+def read_component(t, component):
+    """The shapes of the window regions of a component, with the number of its scalar
+    bits and the fields that say that the bits past them are zero."""
+    name = "Component.%s" % component
+    fields = dict(t.fields(name + ".Constraints"))
+    shapes = []
+    for window in range(WINDOWS):
+        region = "«%s #%d»" % (WINDOW, window)
+        kind = fields.get(region, "")
+        found = re.fullmatch(r"Shape\.(«%s(?: #\d+)?») c'\.%s" % (WINDOW, re.escape(region)),
+                             kind)
+        expect(found is not None, "%s has no window %d" % (name, window))
+        shapes.append(found.group(1))
+    expect("«%s #%d»" % (WINDOW, WINDOWS) not in fields, "%s has more windows" % name)
+    for index in range(WINDOWS - 2):
+        region = "«%s #%d»" % (ADDITION, index)
+        expect(fields.get(region) == "Shape.«%s» c'.%s" % (ADDITION, region),
+               "%s has no incomplete addition %d" % (name, index))
+        cell = "Cell.«%s»." % ADDITION
+        window = "«%s #%d»" % (WINDOW, index + 1)
+        before = ("«%s #0»" % WINDOW if index == 0 else "«%s #%d»" % (ADDITION, index - 1))
+        source = ("Cell.%s.«selected %%s» c'.%s" % (shapes[0], before) if index == 0
+                  else "Cell.«%s».«%%s_r» c'.%s" % (ADDITION, before))
+        for axis in "xy":
+            expect(fields.get("«%s #%d / %s_p»" % (ADDITION, index, axis))
+                   == "%s«%s_p» c'.%s = Cell.%s.«selected %s» c'.%s"
+                   % (cell, axis, region, shapes[index + 1], axis, window),
+                   "%s does not copy window %d into its addition" % (name, index + 1))
+            expect(fields.get("«%s #%d / %s_q»" % (ADDITION, index, axis))
+                   == "%s«%s_q» c'.%s = %s" % (cell, axis, region, source % axis),
+                   "%s does not copy the accumulator into addition %d" % (name, index))
+    expect(fields.get("«%s»" % LAST) == "Shape.«complete point addition» c'.«%s»" % LAST,
+           "%s has no complete addition" % name)
+    for axis in "xy":
+        expect(fields.get("«%s / %s»" % (LAST, axis))
+               == "Cell.«complete point addition».«%s» c'.«%s» = Cell.«%s».«%s_r» c'.«%s #%d»"
+               % (axis, LAST, ADDITION, axis, ADDITION, WINDOWS - 3),
+               "%s does not copy the accumulator into its complete addition" % name)
+        expect(fields.get("«%s / %s #1»" % (LAST, axis))
+               == "Cell.«complete point addition».«%s #1» c'.«%s» = "
+                  "Cell.%s.«selected %s» c'.«%s #%d»"
+               % (axis, LAST, shapes[-1], axis, WINDOW, WINDOWS - 1),
+               "%s does not copy the last window into its complete addition" % name)
+    return shapes
+
+
+def components(t):
+    return [name[len("Component."):-len(".Constraints")] for name in t.order
+            if re.fullmatch(r"Component\.«%s(?: #\d+)?»\.Constraints" % re.escape(COMPONENT),
+                            name)]
+
+
+TABLES = """module
+
+public import Mathlib.Data.Nat.Notation
+
+/-!
+# The window tables of the fixed-base multiplications of the `{circuit}` circuit
+
+Generated by `scripts/proofgen/complete_curve_gen.py` from the transcription. Do not
+edit it: run the script.
+
+For every component `ecc.complete_curve.multiply`, `table` holds the numbers that its
+window regions fix, one row of 32 for each of its 64 windows: for each mask of the four
+scalar bits in turn, the coefficient of the `x`-coordinate and then that of the
+`y`-coordinate of the polynomials that interpolate the points of the window. Each row
+is a definition of its own, `table.row<w>`.
+-/
+
+@[expose] public section
+
+namespace Orchard.Circuit.{circuit}
+
+"""
+
+REGIONS = """module
+
+public import Orchard.Proofs.Sound.{circuit}.CompleteCurve
+public import Orchard.Proofs.{circuit}.WindowTables
+
+/-!
+# The regions of the fixed-base multiplications of the `{circuit}` circuit
+
+Generated by `scripts/proofgen/complete_curve_gen.py` from the transcription. Do not
+edit it: run the script.
+
+- `Shape.«S».region`, for each shape `S` of a window region: the region is a window of
+  the table of its component.
+- `Component.«C».win` and `Component.«C».add`, for each component `C` of `multiply`: its
+  window regions and the regions of its incomplete additions, by number.
+- `Component.«C».Constraints.regions`: they are the regions of a call of `multiply`.
+- `Component.«C».Constraints.contract`: the contract of the instruction for a
+  generator, over the scalar bit cells of the window regions and the sum cells of the
+  last addition, given that the table holds the multiples of the generator.
+
+Each is stated of a shape or a component, so it applies wherever the circuit holds one.
+-/
+
+@[expose] public section
+
+namespace Orchard.Circuit.{circuit}
+open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc
+open Halo2.Gadgets.Ecc.CompleteCurve
+
+/-- `window_region h` proves `WindowRegion t w r` from `h`, a shape of the window region
+`r` whose fixed cells are the numbers of row `w` of `t`, by reading each field of the
+shape by its name. -/
+local macro "window_region " h:ident : tactic =>
+  `(tactic| (
+    refine ⟨fun mask hm => ?_, ($h).«select a fixed-base window @ 0»⟩
+    obtain _ | mask := mask
+    · exact Prod.ext ($h).«fixed-base window coefficient» ($h).«fixed-base window coefficient #1»
+    · have hm' : mask < 15 := by omega
+      interval_cases mask
+      each_field x := $h "fixed-base window coefficient #" 2 by 2 "",
+          y := $h "fixed-base window coefficient #" 3 by 2 "" =>
+        exact Prod.ext x y))
+
+"""
+
+
+SINSEMILLA = """module
+
+public import Orchard.Proofs.Sound.{circuit}.CompleteCurve.Regions
+public import Orchard.Proofs.Sound.{circuit}.CompleteCurve.Sinsemilla
+
+/-!
+# The regions of the Sinsemilla instructions of the `{circuit}` circuit
+
+Generated by `scripts/proofgen/complete_curve_gen.py` from the transcription. Do not
+edit it: run the script.
+
+- `Component.«C».sym`, for each component `C` of `sinsemilla_hash`: its symbol regions,
+  by number.
+- `Component.«C».Constraints.regions`: they and its additions region are the regions of
+  a call of `sinsemilla_hash`.
+- `Component.«C».Constraints.contract`, for each component `C` of `sinsemilla_hash`,
+  `blind`, and `sinsemilla_commit`: the contract of the instruction, given what the
+  tables hold: that the table of generators holds the generators, that the initial
+  point has the coordinates that the circuit fixes, and that the window table holds the
+  multiples of the randomness base.
+
+Each is stated of a component, so it applies wherever the circuit holds one.
+-/
+
+@[expose] public section
+
+namespace Orchard.Circuit.{circuit}
+open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc
+open Halo2.Gadgets.Ecc.CompleteCurve
+
+"""
+
+HASH = "ecc.complete_curve.sinsemilla_hash"
+BLIND = "ecc.complete_curve.blind"
+COMMIT = "ecc.complete_curve.sinsemilla_commit"
+SYMBOL = "Sinsemilla symbol"
+ADDITIONS = "Sinsemilla additions"
+SYMBOL_BITS = 10
+
+
+def components_of(t, stem):
+    return [name[len("Component."):-len(".Constraints")] for name in t.order
+            if re.fullmatch(r"Component\.«%s(?: #\d+)?»\.Constraints" % re.escape(stem), name)]
+
+
+def takes_instances(path, component):
+    """Whether the constraints of a component take the instance columns."""
+    header = "structure Component.%s.Constraints " % component
+    with open(path, encoding="utf-8") as lines:
+        for line in lines:
+            if line.startswith(header):
+                return "(instances : " in line
+    raise TranscriptionError("no structure Component.%s.Constraints" % component)
+
+
+def read_hash(t, component):
+    """What the regions of a component of `sinsemilla_hash` are: the shape and the
+    coordinates of its initial point, the shape of its additions, the number of its
+    symbols, and the padding fields of its last symbol, by position."""
+    name = "Component.%s" % component
+    fields = dict(t.fields(name + ".Constraints"))
+    q = re.fullmatch(r"Shape\.(«Sinsemilla Q(?: #\d+)?») c'\.«Sinsemilla Q»",
+                     fields.get("«Sinsemilla Q»", ""))
+    expect(q is not None, "%s has no initial point" % name)
+    q_shape = q.group(1)
+    expect(t.cells.get(q_shape) == {"«x»": ("advice", 0, 0), "«y»": ("advice", 1, 0)},
+           "shape %s does not hold a point where expected" % q_shape)
+    q_fields = dict(t.fields("Shape." + q_shape))
+    point = []
+    for axis in "xy":
+        fixed = re.fullmatch(r"Cell\.%s\.«%s» r = (\d+)" % (re.escape(q_shape), axis),
+                             q_fields.get("«%s»" % axis, ""))
+        expect(fixed is not None, "shape %s does not fix its point" % q_shape)
+        point.append(int(fixed.group(1)))
+    a = re.fullmatch(r"Shape\.(«%s(?: #\d+)?») c'\.«%s»" % (ADDITIONS, ADDITIONS),
+                     fields.get("«%s»" % ADDITIONS, ""))
+    expect(a is not None, "%s has no additions" % name)
+    add_shape = a.group(1)
+    symbols = []
+    while True:
+        region = "«%s #%d»" % (SYMBOL, len(symbols))
+        found = re.fullmatch(r"Shape\.(«%s(?: #\d+)?») c'\.%s" % (SYMBOL, re.escape(region)),
+                             fields.get(region, ""))
+        if found is None:
+            break
+        symbols.append(found.group(1))
+    count = len(symbols)
+    expect(count > 0, "%s has no symbols" % name)
+    padding = {}
+    for index, shape in enumerate(symbols):
+        cells = t.cells.get(shape, {})
+        for position in range(SYMBOL_BITS):
+            expect(("advice", position, 0) in cells.values(),
+                   "shape %s does not hold bit %d where expected" % (shape, position))
+        expect(cells.get("«symbol»") == ("advice", 0, 1)
+               and cells.get("«generator x»") == ("advice", 1, 1)
+               and cells.get("«generator y»") == ("advice", 2, 1),
+               "shape %s does not hold its generator where expected" % shape)
+        shape_fields = dict(t.fields("Shape." + shape))
+        expect(shape_fields.get("«pack Sinsemilla symbol @ 0»")
+               == "Gate.«pack Sinsemilla symbol» r 0"
+               and shape_fields.get("«lookup9 @ 1»") == "Lookup.lookup9 r 1 (enabled [46])",
+               "shape %s does not pack and look up its symbol" % shape)
+        for field, kind in shape_fields.items():
+            fixed = re.fullmatch(r"Cell\.%s\.(«[^»]*») r = 0" % re.escape(shape), kind)
+            if fixed is None:
+                expect(" @ " in field, "shape %s has the field %s" % (shape, field))
+                continue
+            at = cells[fixed.group(1)]
+            expect(index == count - 1 and at[0] == "advice" and at[2] == 0
+                   and at[1] < SYMBOL_BITS, "shape %s fixes the cell %s" % (shape, field))
+            padding[at[1]] = field
+    bits = SYMBOL_BITS * count - len(padding)
+    expect(sorted(padding) == list(range(SYMBOL_BITS - len(padding), SYMBOL_BITS))
+           and len(padding) < SYMBOL_BITS, "%s pads bits that are not its last" % name)
+    # The additions region and the copies into it.
+    cell = "Cell.%s." % add_shape
+    cells = t.cells.get(add_shape, {})
+    add_fields = dict(t.fields("Shape." + add_shape))
+
+    def at(what, kind, column, row):
+        expect(cells.get(what) == (kind, column, row),
+               "shape %s does not hold %s where expected" % (add_shape, what))
+
+    def held(field, kind):
+        expect(fields.get(field) == kind, "%s does not have the copy %s" % (name, field))
+
+    at("«initial product»", "advice", 5, 0)
+    at("«inverse of the product»", "advice", 6, 2 * count)
+    expect(add_fields.get("«initial product»") == cell + "«initial product» r = 1",
+           "shape %s does not start its product at one" % add_shape)
+    expect(add_fields.get("«Sinsemilla differences are nonzero @ %d»" % (2 * count))
+           == "Gate.«Sinsemilla differences are nonzero» r %d" % (2 * count),
+           "shape %s does not invert its product" % add_shape)
+    for row in range(2 * count):
+        for axis, column in (("x", 0), ("y", 1)):
+            at(numbered(axis + "_p", row), "advice", column, row)
+            at(numbered(axis + "_q", row), "advice", column + 2, row)
+            at(numbered(axis + "_r", row), "advice", column + 2, row + 1)
+        expect(add_fields.get("«incomplete addition @ %d»" % row)
+               == "Gate.«incomplete addition» r %d" % row,
+               "shape %s has no addition at row %d" % (add_shape, row))
+        if row % 2 == 0:
+            expect(add_fields.get("«Sinsemilla addend differences @ %d»" % row)
+                   == "Gate.«Sinsemilla addend differences» r %d" % row,
+                   "shape %s has no difference at row %d" % (add_shape, row))
+    region = "c'.«%s»" % ADDITIONS
+    q_cell = "Cell.%s.«%%s» c'.«Sinsemilla Q»" % q_shape
+    for axis in "xy":
+        held("«%s / %s_q»" % (ADDITIONS, axis), "%s«%s_q» %s = %s"
+             % (cell, axis, region, q_cell % axis))
+        held("«%s / %s_p #1»" % (ADDITIONS, axis), "%s«%s_p #1» %s = %s"
+             % (cell, axis, region, q_cell % axis))
+        for index, shape in enumerate(symbols):
+            operand = numbered(axis + "_p", 2 * index)
+            held("«%s / %s»" % (ADDITIONS, operand[1:-1]),
+                 "%s%s %s = Cell.%s.«generator %s» c'.«%s #%d»"
+                 % (cell, operand, region, shape, axis, SYMBOL, index))
+            if index > 0:
+                operand = "«%s_p #%d»" % (axis, 2 * index + 1)
+                expect(add_fields.get(operand) == "%s%s r = %s«%s_r #%d» r"
+                       % (cell, operand, cell, axis, 2 * index - 1),
+                       "shape %s does not copy its accumulator at row %d"
+                       % (add_shape, 2 * index + 1))
+    return q_shape, tuple(point), add_shape, count, bits, padding
+
+
+def render_sinsemilla(t, path, multiplies):
+    """The module of the Sinsemilla instructions, and the initial point of each hash
+    with the name of its constant. `multiplies` is the number of scalar bits of each
+    component of `multiply`."""
+    out, hashes, blinds, checked = [], {}, {}, []
+    constants = initial_points()
+    for component in components_of(t, HASH):
+        q_shape, point, add_shape, count, bits, padding = read_hash(t, component)
+        named = [found for found, value in constants.items() if value == point]
+        expect(len(named) <= 1, "two constants are the initial point of %s" % component)
+        checked.append((component, named[0] if named else None))
+        name = "Component.%s" % component
+        hashes[component] = (bits, add_shape, count, point)
+        q_cells = "(Cell.%s.«x» n.«Sinsemilla Q», Cell.%s.«y» n.«Sinsemilla Q»)" % (
+            q_shape, q_shape)
+        result = "(Cell.%s.«x_r #%d» n.«%s», Cell.%s.«y_r #%d» n.«%s»)" % (
+            add_shape, 2 * count - 1, ADDITIONS, add_shape, 2 * count - 1, ADDITIONS)
+        out.append("/-- The symbol regions of `%s`, by number. -/" % name)
+        out.append("def %s.sym (n : %s.Cells Fp) (i : ℕ) : Region Fp :=" % (name, name))
+        names = ["n.«%s #%d»" % (SYMBOL, i) for i in range(count)]
+        for start in range(0, count, 3):
+            out.append(("  [" if start == 0 else "    ") + ", ".join(names[start:start + 3])
+                       + ("," if start + 3 < count else "].getD i"))
+        out.append("    n.«%s #0»" % SYMBOL)
+        out.append("")
+        out.append("/-- The regions of `%s` are those of a call of `sinsemilla_hash` over %d "
+                   "symbols. -/" % (name, count))
+        out.append("theorem %s.Constraints.regions {n : %s.Cells Fp}" % (name, name))
+        out.append("    (h : %s.Constraints n) :" % name)
+        out.append("    HashRegions %d" % count)
+        out.append("      %s" % q_cells)
+        out.append("      (%s.sym n) n.«%s» := by" % (name, ADDITIONS))
+        out.append("  have a := h.«%s»" % ADDITIONS)
+        out.append("  refine ⟨?_, ?_, a.«initial product», ?_, ?_, ?_,")
+        out.append("    a.«Sinsemilla differences are nonzero @ %d», ?_," % (2 * count))
+        out.append("    ⟨h.«%s / x_q», h.«%s / y_q»⟩," % (ADDITIONS, ADDITIONS))
+        out.append("    ⟨h.«%s / x_p #1», h.«%s / y_p #1»⟩, ?_⟩" % (ADDITIONS, ADDITIONS))
+        for run in ('s := h "%s #" 0 "" => exact s.«pack Sinsemilla symbol @ 0»' % SYMBOL,
+                    's := h "%s #" 0 "" => exact s.«lookup9 @ 1»' % SYMBOL,
+                    'g := a "incomplete addition @ " 0 by 2 "" => exact g',
+                    'g := a "incomplete addition @ " 1 by 2 "" => exact g',
+                    'g := a "Sinsemilla addend differences @ " 0 by 2 "" => exact g'):
+            out.append("  · intro i hi")
+            out.append("    interval_cases i")
+            out.append("    each_field %s" % run)
+        out.append("  · intro i hi")
+        out.append("    obtain _ | i := i")
+        out.append("    · exact ⟨h.«%s / x_p», h.«%s / y_p»⟩" % (ADDITIONS, ADDITIONS))
+        out.append("    · have hi' : i < %d := by omega" % (count - 1))
+        out.append("      interval_cases i")
+        out.append('      each_field x := h "%s / x_p #" 2 by 2 "",' % ADDITIONS)
+        out.append('          y := h "%s / y_p #" 2 by 2 "" =>' % ADDITIONS)
+        out.append("        exact ⟨x, y⟩")
+        out.append("  · intro i hi")
+        out.append("    have hi' : i < %d := by omega" % (count - 1))
+        out.append("    interval_cases i")
+        out.append('    each_field x := a "x_p #" 3 by 2 "", y := a "y_p #" 3 by 2 "" =>')
+        out.append("      exact ⟨x, y⟩")
+        out.append("")
+        constant = (", which is `%s` of `src/constants/sinsemilla.rs`" % named[0]
+                    if named else "")
+        out.append("/-- `%s` provides the contract of `sinsemilla_hash` for the generators "
+                   "`S` and an initial point `Q`, over the %d message bit cells of its symbol "
+                   "regions and the cells of its last accumulator, given that the table of "
+                   "generators holds `S`, and that `Q` has the coordinates that the circuit "
+                   "fixes%s. -/" % (name, bits, constant))
+        out.append("theorem %s.Constraints.contract {n : %s.Cells Fp}" % (name, name))
+        out.append("    {S : ℕ → Point} {Q : Point}")
+        out.append("    (tbl : SinsemillaHash.GeneratorTable S generators) (hQ : Q ≠ 0)")
+        out.append("    (hq : ((%d : Fp)," % point[0])
+        out.append("      (%d : Fp)) = coords Q)" % point[1])
+        out.append("    (h : %s.Constraints n) :" % name)
+        out.append("    SinsemillaHash.Contract %d S Q" % bits)
+        out.append("      (fun i => (%s.sym n (i / 10)).advice (i %% 10) 0)" % name)
+        out.append("      %s := by" % result)
+        out.append("  have e : %s" % q_cells)
+        out.append("      = coords Q :=")
+        out.append("    (Prod.ext h.«Sinsemilla Q».«x» h.«Sinsemilla Q».«y»).trans hq")
+        out.append("  refine h.regions.contract tbl hQ e (by norm_num) fun i hi j hj hn => ?_")
+        if not padding:
+            out.append("  omega")
+        else:
+            out.append("  obtain rfl : i = %d := by omega" % (count - 1))
+            out.append("  have hj' : %d ≤ j := by omega" % min(padding))
+            out.append("  interval_cases j")
+            for position in sorted(padding):
+                out.append("  · exact h.«%s #%d».%s" % (SYMBOL, count - 1, padding[position]))
+        out.append("")
+    region = "n.«blind Sinsemilla commitment»"
+    add = "Cell.«complete point addition»."
+    for component in components_of(t, BLIND):
+        name = "Component.%s" % component
+        fields = dict(t.fields(name + ".Constraints"))
+        instances = takes_instances(path, component)
+        child = re.fullmatch(r"Component\.(«%s(?: #\d+)?»)\.Constraints c'\.«Sinsemilla blinding»"
+                             % re.escape(COMPONENT), fields.get("«Sinsemilla blinding»", ""))
+        expect(child is not None and child.group(1) in multiplies,
+               "%s has no multiplication" % name)
+        multiply = "Component.%s" % child.group(1)
+        expect(fields.get("«blind Sinsemilla commitment»")
+               == "Shape.«complete point addition» c'.«blind Sinsemilla commitment»",
+               "%s has no addition" % name)
+        for axis in "xy":
+            expect(fields.get("«blind Sinsemilla commitment / %s #1»" % axis)
+                   == "%s«%s #1» c'.«blind Sinsemilla commitment» = %s«sum %s» "
+                      "c'.«Sinsemilla blinding».«%s»" % (add, axis, add, axis, LAST),
+                   "%s does not copy its multiple into its addition" % name)
+        bits = multiplies[child.group(1)]
+        blinds[component] = (bits, multiply, instances)
+        out.append("/-- `%s` provides the contract of `blind` for a randomness base `R`, over "
+                   "the hash cells and the sum cells of its addition and the %d scalar bit "
+                   "cells of its multiplication, given that the window table holds the "
+                   "multiples of `R`. -/" % (name, bits))
+        out.append("theorem %s.Constraints.contract {n : %s.Cells Fp}" % (name, name))
+        if instances:
+            out.append("    {instances : ℕ → ℕ → Fp}")
+        out.append("    {R : Point} (hR : R ≠ 0) (order : q • R = 0)")
+        out.append("    (table : Multiply.WindowTable 63 R (CompleteCurveChip.tableCoeff %s.table))"
+                   % multiply)
+        out.append("    (h : %s.Constraints n%s) :" % (name, " instances" if instances else ""))
+        out.append("    Blind.Contract %d R" % bits)
+        out.append("      (%s«x» %s, %s«y» %s)" % (add, region, add, region))
+        out.append("      (fun i => CompleteCurveChip.bits")
+        out.append("        (%s.win n.«Sinsemilla blinding» (i / 4)) (i %% 4))" % multiply)
+        out.append("      (%s«sum x» %s, %s«sum y» %s) :=" % (add, region, add, region))
+        out.append("  blind_contract (h.«Sinsemilla blinding».contract hR order table)")
+        out.append("    h.«blind Sinsemilla commitment» h.«blind Sinsemilla commitment / x #1»")
+        out.append("    h.«blind Sinsemilla commitment / y #1»")
+        out.append("")
+    region = "n.«%s».«blind Sinsemilla commitment»" % BLIND
+    for component in components_of(t, COMMIT):
+        name = "Component.%s" % component
+        fields = dict(t.fields(name + ".Constraints"))
+        instances = takes_instances(path, component)
+        hashed = re.fullmatch(r"Component\.(«%s(?: #\d+)?»)\.Constraints c'\.«Sinsemilla hash»"
+                              % re.escape(HASH), fields.get("«Sinsemilla hash»", ""))
+        blinded = re.fullmatch(r"Component\.(«%s(?: #\d+)?»)\.Constraints c'\.«%s»( instances)?"
+                               % (re.escape(BLIND), re.escape(BLIND)),
+                               fields.get("«%s»" % BLIND, ""))
+        expect(hashed is not None and hashed.group(1) in hashes, "%s has no hash" % name)
+        expect(blinded is not None and blinded.group(1) in blinds, "%s has no blind" % name)
+        bits, add_shape, count, point = hashes[hashed.group(1)]
+        rbits, multiply, blind_instances = blinds[blinded.group(1)]
+        expect(blind_instances == (blinded.group(2) is not None) and (instances or not
+               blind_instances), "%s passes the instance columns unexpectedly" % name)
+        for axis in "xy":
+            expect(fields.get("«%s / blind Sinsemilla commitment / %s»" % (BLIND, axis))
+                   == "%s«%s» c'.«%s».«blind Sinsemilla commitment» = Cell.%s.«%s_r #%d» "
+                      "c'.«Sinsemilla hash».«%s»"
+                   % (add, axis, BLIND, add_shape, axis, 2 * count - 1, ADDITIONS),
+                   "%s does not copy its hash into its blind" % name)
+        hash_name = "Component.%s" % hashed.group(1)
+        out.append("/-- `%s` provides the contract of `sinsemilla_commit` for the generators "
+                   "`S`, an initial point `Q`, and a randomness base `R`, over the %d message "
+                   "bit cells of its hash, the %d scalar bit cells of its multiplication, and "
+                   "the sum cells of its addition, given what the tables hold. -/"
+                   % (name, bits, rbits))
+        out.append("theorem %s.Constraints.contract {n : %s.Cells Fp}" % (name, name))
+        if instances:
+            out.append("    {instances : ℕ → ℕ → Fp}")
+        out.append("    {S : ℕ → Point} {Q R : Point}")
+        out.append("    (tbl : SinsemillaHash.GeneratorTable S generators) (hQ : Q ≠ 0)")
+        out.append("    (hq : ((%d : Fp)," % point[0])
+        out.append("      (%d : Fp)) = coords Q)" % point[1])
+        out.append("    (hR : R ≠ 0) (order : q • R = 0)")
+        out.append("    (table : Multiply.WindowTable 63 R (CompleteCurveChip.tableCoeff %s.table))"
+                   % multiply)
+        out.append("    (h : %s.Constraints n%s) :" % (name, " instances" if instances else ""))
+        out.append("    SinsemillaCommit.Contract %d %d S Q R" % (bits, rbits))
+        out.append("      (fun i => (%s.sym n.«Sinsemilla hash» (i / 10)).advice (i %% 10) 0)"
+                   % hash_name)
+        out.append("      (fun i => CompleteCurveChip.bits")
+        out.append("        (%s.win n.«%s».«Sinsemilla blinding» (i / 4)) (i %% 4))"
+                   % (multiply, BLIND))
+        out.append("      (%s«sum x» %s," % (add, region))
+        out.append("        %s«sum y» %s) := by" % (add, region))
+        out.append("  have hh := h.«Sinsemilla hash».contract tbl hQ hq")
+        out.append("  have hb := h.«%s».contract hR order table" % BLIND)
+        out.append("  rw [h.«%s / blind Sinsemilla commitment / x»," % BLIND)
+        out.append("    h.«%s / blind Sinsemilla commitment / y»] at hb" % BLIND)
+        out.append("  exact SinsemillaCommit.sound hh hb")
+        out.append("")
+    return "\n".join(piece for line in out for piece in wrap(line)), checked
+
+
+def render(circuit):
+    """The three modules, each table with the name of its base, and each initial point
+    with the name of its constant."""
+    path = os.path.join(LEAN, "Orchard", "Circuit", circuit + ".lean")
+    t = Transcription(path)
+    found = components(t)
+    expect(found, "the circuit has no fixed-base multiplication of the complete-curve chip")
+    points = bases()
+    tables, regions, checked, multiplies = [], [], [], {}
+    for component in found:
+        shapes = read_component(t, component)
+        rows, padding = [], {}
+        for window, shape in enumerate(shapes):
+            row, pads = read_shape(t, shape)
+            rows.append(row)
+            for position, cell in pads.items():
+                padding[4 * window + position] = (window, cell)
+        bits = 4 * WINDOWS - len(padding)
+        expect(sorted(padding) == list(range(bits, 4 * WINDOWS)),
+               "Component.%s pads bits that are not its last" % component)
+        multiplies[component] = bits
+        base = base_of(rows, points)
+        checked.append((component, base, rows, points[base]))
+        name = "Component.%s" % component
+        for window, row in enumerate(rows):
+            tables.append("/-- Row %d of the window table of `%s`. -/" % (window, name))
+            tables.append("def %s.table.row%d : List ℕ :=" % (name, window))
+            tables.append("  [" + ",\n   ".join(str(v) for v in row) + "]\n")
+        tables.extend(wrap("/-- The window table of `%s`, which is one of %s. -/"
+                           % (name, BASES[base])))
+        tables.append("def %s.table : List (List ℕ) :=" % name)
+        names = ["%s.table.row%d" % (name, window) for window in range(WINDOWS)]
+        for window, row_name in enumerate(names):
+            tables.append(("  [" if window == 0 else "   ") + row_name
+                          + ("," if window < WINDOWS - 1 else "]\n"))
+        for window, shape in enumerate(shapes):
+            regions.append("/-- A region of the shape `%s` is window %d of `%s`. -/"
+                           % (shape[1:-1], window, name))
+            regions.append("theorem Shape.%s.region {r : Region Fp} (h : Shape.%s r) :"
+                           % (shape, shape))
+            regions.append("    WindowRegion %s.table %d r := by" % (name, window))
+            regions.append("  window_region h\n")
+        for stem, title, count in ((WINDOW, "win", WINDOWS), (ADDITION, "add", WINDOWS - 2)):
+            what = "window regions" if title == "win" else "regions of the incomplete additions"
+            regions.append("/-- The %s of `%s`, by number. -/" % (what, name))
+            regions.append("def %s.%s (n : %s.Cells Fp) (w : ℕ) : Region Fp :="
+                           % (name, title, name))
+            names = ["n.«%s #%d»" % (stem, i) for i in range(count)]
+            per_line = 2 if title == "add" else 3
+            for start in range(0, count, per_line):
+                group = ", ".join(names[start:start + per_line])
+                regions.append(("  [" if start == 0 else "    ") + group
+                               + ("," if start + per_line < count else "].getD w"))
+            regions.append("    n.«%s #0»" % stem)
+            regions.append("")
+        regions.append("/-- The regions of `%s` are those of a call of `multiply` for its "
+                       "table. -/" % name)
+        regions.append("theorem %s.Constraints.regions {n : %s.Cells Fp}" % (name, name))
+        regions.append("    (h : %s.Constraints n) :" % name)
+        regions.append("    MultiplyRegions %s.table (%s.win n) (%s.add n) n.«%s» := by"
+                       % (name, name, name, LAST))
+        regions.append("  refine ⟨?_, ?_, ?_, ⟨h.«%s #0 / x_q», h.«%s #0 / y_q»⟩, ?_, h.«%s»,"
+                       % (ADDITION, ADDITION, LAST))
+        regions.append("    ⟨h.«%s / x», h.«%s / y»⟩, ⟨h.«%s / x #1», h.«%s / y #1»⟩⟩"
+                       % (LAST, LAST, LAST, LAST))
+        regions.append("  · intro w hw")
+        regions.append("    interval_cases w")
+        regions.append('    each_field s := h "%s #" 0 "" => exact s.region' % WINDOW)
+        regions.append("  · intro w hw")
+        regions.append("    interval_cases w")
+        regions.append('    each_field s := h "%s #" 0 "" => exact s.«incomplete addition @ 0»'
+                       % ADDITION)
+        for first in (0, 1):
+            operand = "p" if first == 0 else "q"
+            regions.append("  · intro w hw")
+            regions.append("    interval_cases w")
+            regions.append('    each_field x := h "%s #" %d " / x_%s",'
+                           % (ADDITION, first, operand))
+            regions.append('        y := h "%s #" %d " / y_%s" =>' % (ADDITION, first, operand))
+            regions.append("      exact ⟨x, y⟩")
+        regions.append("")
+        regions.append("/-- `%s` provides the contract of `multiply` for a generator `G`, "
+                       "over the %d scalar bit cells of its window regions and its sum cells, "
+                       "given that its table holds the multiples of `G`. -/" % (name, bits))
+        regions.append("theorem %s.Constraints.contract {n : %s.Cells Fp} {G : Point}"
+                       % (name, name))
+        regions.append("    (hG : G ≠ 0)")
+        regions.append("    (order : q • G = 0)")
+        regions.append("    (table : Multiply.WindowTable 63 G (CompleteCurveChip.tableCoeff "
+                       "%s.table))" % name)
+        regions.append("    (h : %s.Constraints n) :" % name)
+        regions.append("    Multiply.Contract %d G" % bits)
+        regions.append("      (fun i => CompleteCurveChip.bits (%s.win n (i / 4)) (i %% 4))" % name)
+        regions.append("      (Cell.«complete point addition».«sum x» n.«%s»," % LAST)
+        regions.append("        Cell.«complete point addition».«sum y» n.«%s») := by" % LAST)
+        regions.append("  refine h.regions.contract hG order table (by norm_num) fun i h1 h2 => ?_")
+        if not padding:
+            regions.append("  omega")
+        else:
+            regions.append("  interval_cases i")
+            for position in sorted(padding):
+                window, cell = padding[position]
+                regions.append("  · exact h.«%s #%d».%s" % (WINDOW, window, cell))
+        regions.append("")
+    wrapped = "\n".join(piece for line in regions for piece in wrap(line))
+    sinsemilla, initial = render_sinsemilla(t, path, multiplies)
+    return (TABLES.format(circuit=circuit) + "\n".join(tables)
+            + "\nend Orchard.Circuit.%s\n" % circuit,
+            REGIONS.format(circuit=circuit) + wrapped + "\nend Orchard.Circuit.%s\n" % circuit,
+            SINSEMILLA.format(circuit=circuit) + sinsemilla
+            + "\nend Orchard.Circuit.%s\n" % circuit,
+            checked, initial)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("circuit", nargs="?", default="IronwoodRecovery")
+    args = parser.parse_args()
+    try:
+        tables, regions, sinsemilla, checked, initial = render(args.circuit)
+    except TranscriptionError as error:
+        print("complete_curve_gen.py: %s" % error, file=sys.stderr)
+        sys.exit(2)
+    outputs = (
+        (os.path.join(LEAN, "Orchard", "Proofs", args.circuit, "WindowTables.lean"), tables),
+        (os.path.join(LEAN, "Orchard", "Proofs", "Sound", args.circuit, "CompleteCurve",
+                      "Regions.lean"), regions),
+        (os.path.join(LEAN, "Orchard", "Proofs", "Sound", args.circuit, "CompleteCurve",
+                      "SinsemillaRegions.lean"), sinsemilla),
+    )
+    if args.check:
+        for path, text in outputs:
+            try:
+                with open(path, encoding="utf-8") as current:
+                    same = current.read() == text
+            except FileNotFoundError:
+                same = False
+            if not same:
+                print("%s is not what the transcription renders to" % path, file=sys.stderr)
+                sys.exit(1)
+        for component, base, rows, generator in checked:
+            if not check_table(rows, generator):
+                print("the table of Component.%s is not a window table of %s"
+                      % (component, base), file=sys.stderr)
+                sys.exit(1)
+            print("Component.%s: window table of %s ok" % (component, base))
+        for component, constant in initial:
+            if constant is None:
+                print("the initial point of Component.%s is no constant of "
+                      "src/constants/sinsemilla.rs" % component, file=sys.stderr)
+                sys.exit(1)
+            print("Component.%s: initial point %s ok" % (component, constant))
+        return
+    for path, text in outputs:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as out:
+            out.write(text)
+        print("wrote %s" % path)
+
+
+if __name__ == "__main__":
+    main()

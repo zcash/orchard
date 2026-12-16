@@ -13,6 +13,9 @@ lean/Orchard/Proofs/Complete/FixedPostNu6_2/NoteCommit/HashRegion.lean linguist-
 lean/Orchard/Proofs/Gadgets/MulFixed/*.lean linguist-generated=true
 lean/Orchard/Proofs/Generators/*.lean linguist-generated=true
 lean/Orchard/Proofs/Sound/IronwoodRecovery/Reduction/Regions.lean linguist-generated=true
+lean/Orchard/Proofs/IronwoodRecovery/WindowTables.lean linguist-generated=true
+lean/Orchard/Proofs/Sound/IronwoodRecovery/CompleteCurve/Regions.lean linguist-generated=true
+lean/Orchard/Proofs/Sound/IronwoodRecovery/CompleteCurve/SinsemillaRegions.lean linguist-generated=true
 lean/Orchard/Proofs/InsecurePreNu6_2/** linguist-generated=true
 lean/Orchard/Proofs/InsecurePreNu6_2/View.lean linguist-generated=false
 lean/Orchard/Proofs/Sound/InsecurePreNu6_2/** linguist-generated=true
