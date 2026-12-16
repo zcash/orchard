@@ -72,14 +72,16 @@ impl Circuit<Fp> for RootFixture {
         };
         let (cmx, rho) = self.path.leaf.split_at(FIELD_BYTES);
         let (cmx, rho) = (field(cmx)?, field(rho)?);
-        config.bind(
-            layouter.namespace(|| "recovery root"),
-            "membership_old_1",
-            [&cmx, &rho],
-            Some(&self.path),
-            &value,
-            &mut WordAdditionBudgets::new(),
-        )
+        config
+            .bind(
+                layouter.namespace(|| "recovery root"),
+                "membership_old_1",
+                [&cmx, &rho],
+                Some(&self.path),
+                &value,
+                &mut WordAdditionBudgets::new(),
+            )
+            .map(|_| ())
     }
 }
 
