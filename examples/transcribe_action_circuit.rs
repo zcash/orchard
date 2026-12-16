@@ -22,17 +22,10 @@
 //! holds no witness, so the fixed inputs below only have to make a circuit that
 //! synthesizes. See `lean/README.md` for how the transcriptions are used.
 
-use std::{
-    env, fmt, fs, io,
-    path::{Path, PathBuf},
-    process::ExitCode,
-};
+use std::process::ExitCode;
 
 use ff::Field;
-use halo2_proofs::{
-    dev::lean::{self, RenderError},
-    plonk::{self, Circuit as _},
-};
+use halo2_proofs::{dev::lean, plonk::Circuit as _};
 use orchard::{
     builder::SpendInfo,
     circuit::{Circuit, OrchardCircuitVersion},
@@ -44,11 +37,8 @@ use orchard::{
 };
 use pasta_curves::pallas;
 
-/// The directory the transcriptions are written to, relative to the crate root.
-const OUTPUT_DIRECTORY: &str = "lean/Orchard/Circuit";
-
-/// The Lean module that holds the transcriptions, and the prefix of their namespaces.
-const LEAN_MODULE: &str = "Orchard.Circuit";
+#[path = "common/transcription.rs"]
+mod transcription;
 
 /// The name of the `Prop` that states a whole circuit.
 const CIRCUIT_DEFINITION: &str = "Action";
@@ -64,52 +54,6 @@ const VERSIONS: [(OrchardCircuitVersion, &str); 3] = [
     (OrchardCircuitVersion::FixedPostNu6_2, "FixedPostNu6_2"),
     (OrchardCircuitVersion::PostNu6_3, "PostNu6_3"),
 ];
-
-/// Why the transcriptions could not be generated or checked.
-#[derive(Debug)]
-enum Error {
-    /// The arguments were not `[--check] [directory]`.
-    Usage(String),
-    /// A circuit failed to synthesize.
-    Synthesis {
-        version: &'static str,
-        source: plonk::Error,
-    },
-    /// A circuit's layout does not determine its transcription.
-    Render {
-        version: &'static str,
-        source: RenderError,
-    },
-    /// A file could not be read or written.
-    Io { path: PathBuf, source: io::Error },
-    /// `--check` found files that differ from what the circuits render to.
-    Stale(Vec<PathBuf>),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::Usage(argument) => write!(
-                f,
-                "unexpected argument `{argument}`; usage: transcribe_action_circuit [--check] [directory]"
-            ),
-            Error::Synthesis { version, source } => {
-                write!(f, "the {version} circuit failed to synthesize: {source}")
-            }
-            Error::Render { version, source } => {
-                write!(f, "the {version} circuit cannot be transcribed: {source}")
-            }
-            Error::Io { path, source } => write!(f, "{}: {source}", path.display()),
-            Error::Stale(paths) => {
-                writeln!(f, "these files are not what the circuits render to:")?;
-                for path in paths {
-                    writeln!(f, "  {}", path.display())?;
-                }
-                write!(f, "regenerate them by running this example without `--check`")
-            }
-        }
-    }
-}
 
 /// Builds an Action circuit from fixed inputs through the public constructors, then
 /// drops its witnesses: a transcription describes the circuit, not a statement.
@@ -154,81 +98,18 @@ fn action_circuit(version: OrchardCircuitVersion) -> Circuit {
     .without_witnesses()
 }
 
-/// Renders every generated file, as its name and its contents.
-fn render() -> Result<Vec<(String, String)>, Error> {
-    let mut files = vec![];
-    for (version, name) in VERSIONS {
-        let transcription =
-            lean::transcribe(&action_circuit(version)).map_err(|source| Error::Synthesis {
-                version: name,
-                source,
-            })?;
-        let module = transcription
-            .to_lean(&format!("{LEAN_MODULE}.{name}"), CIRCUIT_DEFINITION)
-            .map_err(|source| Error::Render {
-                version: name,
-                source,
-            })?;
-        files.push((
-            format!("{name}.lean"),
-            format!("{GENERATED_HEADER}{module}"),
-        ));
-    }
-    Ok(files)
-}
-
-fn run() -> Result<(), Error> {
-    let mut check = false;
-    let mut directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(OUTPUT_DIRECTORY);
-    let mut arguments = env::args().skip(1).peekable();
-    while let Some(argument) = arguments.next() {
-        match argument.as_str() {
-            "--check" => check = true,
-            path if !path.starts_with('-') && arguments.peek().is_none() => {
-                directory = PathBuf::from(path)
-            }
-            _ => return Err(Error::Usage(argument)),
-        }
-    }
-
-    let io_error = |path: &Path| {
-        let path = path.to_owned();
-        move |source| Error::Io { path, source }
-    };
-    let files = render()?;
-    if check {
-        let mut stale = vec![];
-        for (name, contents) in &files {
-            let path = directory.join(name);
-            match fs::read_to_string(&path) {
-                Ok(committed) if committed == *contents => (),
-                Ok(_) => stale.push(path),
-                Err(source) if source.kind() == io::ErrorKind::NotFound => stale.push(path),
-                Err(source) => return Err(io_error(&path)(source)),
-            }
-        }
-        if stale.is_empty() {
-            Ok(())
-        } else {
-            Err(Error::Stale(stale))
-        }
-    } else {
-        fs::create_dir_all(&directory).map_err(io_error(&directory))?;
-        for (name, contents) in &files {
-            let path = directory.join(name);
-            fs::write(&path, contents).map_err(io_error(&path))?;
-            println!("wrote {}", path.display());
-        }
-        Ok(())
-    }
-}
-
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    transcription::run("transcribe_action_circuit", || {
+        VERSIONS
+            .into_iter()
+            .map(|(version, name)| {
+                transcription::module(
+                    name,
+                    CIRCUIT_DEFINITION,
+                    GENERATED_HEADER,
+                    lean::transcribe(&action_circuit(version)),
+                )
+            })
+            .collect()
+    })
 }
