@@ -77,18 +77,20 @@ proptest = { version = "1", optional = true }
 
 # Recovery needs the unreleased Hinoki backend and gadgets in Halo 2 PR #1019.
 # Cargo ignores a dependency's [patch] entries, so pin the three Halo 2 crates
-# together here until compatible releases are available.
+# together here until compatible releases are available. The pinned commit is
+# that PR's head with the verifier capture tooling that `recovery-fingerprint`
+# uses, which is off unless that feature is on.
 [dependencies.halo2_gadgets]
 version = "0.6"
 git = "https://github.com/zcash/halo2.git"
-rev = "05349366226b02caa462b019ce924d10474a7646"
+rev = "08af1da52cfa7e0e80351ba2c2bf7105fc9a7422"
 optional = true
 default-features = false
 
 [dependencies.halo2_proofs]
 version = "0.4"
 git = "https://github.com/zcash/halo2.git"
-rev = "05349366226b02caa462b019ce924d10474a7646"
+rev = "08af1da52cfa7e0e80351ba2c2bf7105fc9a7422"
 optional = true
 default-features = false
 features = ["batch", "floor-planner-v1-legacy-pdqsort"]
@@ -97,7 +99,7 @@ features = ["batch", "floor-planner-v1-legacy-pdqsort"]
 package = "halo2_poseidon"
 version = "0.2"
 git = "https://github.com/zcash/halo2.git"
-rev = "05349366226b02caa462b019ce924d10474a7646"
+rev = "08af1da52cfa7e0e80351ba2c2bf7105fc9a7422"
 
 [dev-dependencies]
 criterion = "0.5"
@@ -112,7 +114,7 @@ shardtree = "0.8"
 [dev-dependencies.halo2_gadgets]
 version = "0.6"
 git = "https://github.com/zcash/halo2.git"
-rev = "05349366226b02caa462b019ce924d10474a7646"
+rev = "08af1da52cfa7e0e80351ba2c2bf7105fc9a7422"
 features = ["test-dependencies"]
 
 [target.'cfg(unix)'.dev-dependencies]
