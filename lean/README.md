@@ -8,7 +8,8 @@ specification to the circuits this crate proves and verifies.
 | `Orchard/Spec/Action.lean` | The Action statement, as the protocol specification gives it. |
 | `Orchard/Spec/IronwoodJoinSplit.lean` | The IronwoodJoinSplit statement, as the [pqzcash page](https://github.com/zcash/pqzcash/blob/main/ragu-pcs/statement-ironwood-joinsplit.md) gives it. |
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
-| `Orchard/Circuit/IronwoodRecovery.lean` | The transcription of the IronwoodJoinSplit circuit, which recovers ZIP 2005 notes. Generated. No proof is about it yet. |
+| `Orchard/Circuit/IronwoodRecovery.lean` | The transcription of the IronwoodJoinSplit circuit, which recovers ZIP 2005 notes. Generated. |
+| `Orchard/Proofs/IronwoodRecovery/`, `Orchard/Proofs/Sound/IronwoodRecovery/` | The components of the IronwoodJoinSplit circuit that are read as contracts of the halo2 Lean library so far: complete addition, variable-base multiplication, the Poseidon hash, the multiplexer, and the lookup range check. No theorem about the circuit as a whole is proved yet. |
 | `Orchard/Proofs/<version>.lean` | Soundness and completeness of one circuit version for the Action statement: the soundness theorem, and the completeness theorem. |
 | `Orchard/Proofs/` | What the theorems are stated with, and what the soundness and completeness proofs share (see "The layout of the proofs"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs. |
