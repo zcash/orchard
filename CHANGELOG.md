@@ -7,6 +7,15 @@ and this project adheres to Rust's notion of
 
 ## [Unreleased]
 
+### Added
+- The `recovery-circuit` feature flag, enabling `halo2_gadgets/unstable-hinoki`
+  and `test-dependencies`. It gates an experimental model of the ZIP 2005
+  recovery circuit, the IronwoodJoinSplit statement, and adds
+  `orchard::circuit::RecoveryBenchmarkFixture` for its benchmark.
+  Until Hinoki is released, this branch pins `halo2_gadgets`, `halo2_proofs`
+  and `halo2_poseidon` directly. Downstream crates that share Halo 2 types
+  with Orchard should use the same Git URL and revision as `Cargo.toml`.
+
 ## [0.17.0] - 2026-12-13
 
 ### Added

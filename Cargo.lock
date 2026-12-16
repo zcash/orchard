@@ -262,7 +262,20 @@ checksum = "3c2f0dc9a68c6317d884f97cc36cf5a3d20ba14ce404227df55e1af708ab04bc"
 dependencies = [
  "arrayref",
  "arrayvec",
- "constant_time_eq",
+ "constant_time_eq 0.2.6",
+]
+
+[[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq 0.6.2",
+ "cpufeatures",
 ]
 
 [[package]]
@@ -333,12 +346,14 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.0.83"
+version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1174fb0b6ec23863f8b971027804a42614e347eafb0a95bf0b12cdae21fc4d0"
+checksum = "53b4e5299ae8fd0d9e848f3efafd5b4feed729b8c731df9d62375cb1efdc3f4e"
 dependencies = [
+ "find-msvc-tools",
  "jobserver",
  "libc",
+ "shlex",
 ]
 
 [[package]]
@@ -474,6 +489,15 @@ name = "constant_time_eq"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "21a53c0a4d288377e7415b53dcfc3c04da5cdc2cc95c8d5ac178b58f0b861ad6"
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
 
 [[package]]
 name = "core-foundation"
@@ -912,6 +936,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "find-msvc-tools"
+version = "0.1.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
+
+[[package]]
 name = "findshlibs"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1122,14 +1152,17 @@ dependencies = [
 [[package]]
 name = "halo2_gadgets"
 version = "0.6.0"
-source = "git+https://github.com/zcash/halo2.git?rev=23fa8291d6b909652663ebff1efe51228236bd4f#23fa8291d6b909652663ebff1efe51228236bd4f"
+source = "git+https://github.com/zcash/halo2.git?rev=cdd334955b551ea09c60bf81d225ae2975a8ae44#cdd334955b551ea09c60bf81d225ae2975a8ae44"
 dependencies = [
  "arrayvec",
  "bitvec",
+ "blake2b_simd",
+ "blake3",
  "ff",
  "group",
  "halo2_poseidon",
  "halo2_proofs",
+ "num-bigint 0.4.4",
  "pasta_curves",
  "proptest",
  "rand 0.10.2",
@@ -1147,7 +1180,7 @@ checksum = "47716fe1ae67969c5e0b2ef826f32db8c3be72be325e1aa3c1951d06b5575ec5"
 [[package]]
 name = "halo2_poseidon"
 version = "0.2.1"
-source = "git+https://github.com/zcash/halo2.git?rev=23fa8291d6b909652663ebff1efe51228236bd4f#23fa8291d6b909652663ebff1efe51228236bd4f"
+source = "git+https://github.com/zcash/halo2.git?rev=cdd334955b551ea09c60bf81d225ae2975a8ae44#cdd334955b551ea09c60bf81d225ae2975a8ae44"
 dependencies = [
  "bitvec",
  "ff",
@@ -1158,9 +1191,10 @@ dependencies = [
 [[package]]
 name = "halo2_proofs"
 version = "0.4.2"
-source = "git+https://github.com/zcash/halo2.git?rev=23fa8291d6b909652663ebff1efe51228236bd4f#23fa8291d6b909652663ebff1efe51228236bd4f"
+source = "git+https://github.com/zcash/halo2.git?rev=cdd334955b551ea09c60bf81d225ae2975a8ae44#cdd334955b551ea09c60bf81d225ae2975a8ae44"
 dependencies = [
  "blake2b_simd",
+ "blake3",
  "ff",
  "group",
  "halo2_legacy_pdqsort",
@@ -1800,6 +1834,7 @@ dependencies = [
  "aes",
  "bitvec",
  "blake2b_simd",
+ "blake3",
  "corez",
  "criterion",
  "ff",
@@ -1814,6 +1849,7 @@ dependencies = [
  "incrementalmerkletree",
  "inferno",
  "lazy_static",
+ "libc",
  "memuse",
  "nonempty",
  "pasta_curves",
@@ -2511,6 +2547,12 @@ dependencies = [
  "incrementalmerkletree",
  "tracing",
 ]
+
+[[package]]
+name = "shlex"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "simd-adler32"
