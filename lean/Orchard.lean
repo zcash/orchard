@@ -15,6 +15,7 @@ public import Orchard.Proofs.Sound.IronwoodRecovery.Mux
 public import Orchard.Proofs.Sound.IronwoodRecovery.Reduction
 public import Orchard.Proofs.Sound.IronwoodRecovery.Reduction.Regions
 public import Orchard.Proofs.Sound.IronwoodRecovery.CompleteCurve.SinsemillaRegions
+public import Orchard.Proofs.Complete.IronwoodRecovery.Reduction
 public import Orchard.Proofs.Complete.HonestPath
 public import Orchard.Proofs.Inhabitant
 public import Orchard.Proofs.InsecurePreNu6_2.Inhabitant
