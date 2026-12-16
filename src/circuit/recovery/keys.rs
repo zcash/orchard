@@ -4,32 +4,33 @@ use crate::constants::fixed_bases::spend_auth_g::generator as spend_auth_generat
 
 use halo2_gadgets::{
     blake2b::{Blake2bConfig, Blake2bHasher},
-    ecc::chip::CompleteCurveConfig,
+    ecc::chip::{CompleteCurveConfig, EccPoint},
     utilities::reduction::{CanonicalWords, CheckedWord, ReductionConfig},
 };
 
 use super::{
+    declare_intermediate, declare_value, nibble_cells,
     prf_expand::{prf_expand, ASK_DOMAIN, INTERNAL_RIVK_DOMAIN, LEGACY_RIVK_DOMAIN, NK_DOMAIN},
-    Cell, Fp, Scalar, KEY_BYTES,
+    representation, word_cells, Fp, Scalar, KEY_BYTES,
 };
 use halo2_proofs::{
     circuit::{Layouter, Value},
     plonk::Error,
 };
 
-/// Derive the x-coordinate of the nonidentity spend validating point.
-pub(super) fn spend_validating_key_x(
+/// Derive the nonidentity spend validating point.
+pub(super) fn spend_validating_key(
     curve: &CompleteCurveConfig,
     reduction: &ReductionConfig,
     layouter: &mut impl Layouter<Fp>,
     ask: &[CheckedWord],
-) -> Result<Cell, Error> {
+) -> Result<EccPoint, Error> {
     let ask = reduction.limb_bits(layouter.namespace(|| "ask bits"), ask)?;
     let ak = curve.multiply(layouter.namespace(|| "ak"), spend_auth_generator(), &ask)?;
     // ZIP 2005 requires a nonidentity point. On Pallas only the gadget's
     // encoding of the identity has y = 0.
     reduction.require_nonzero(layouter.namespace(|| "nonidentity ak"), &ak.y())?;
-    Ok(ak.x())
+    Ok(ak)
 }
 
 /// Canonical radix-2^64 limbs. The scalar and base values use distinct moduli.
@@ -67,6 +68,25 @@ pub(super) fn legacy_key_limbs(
         },
     )?;
 
+    declare_value(
+        &mut layouter,
+        "sk",
+        representation::BYTES,
+        nibble_cells(&key),
+    )?;
+    for (name, hash) in [
+        ("prf_expand_ask", &ask_hash),
+        ("prf_expand_nk", &nk_hash),
+        ("prf_expand_rivk_ext", &rivk_hash),
+    ] {
+        declare_intermediate(
+            &mut layouter,
+            name,
+            representation::HASH_WORDS,
+            word_cells(hash),
+        )?;
+    }
+
     Ok(LegacyKeyLimbs {
         ask: reduction.reduce::<Scalar>(layouter.namespace(|| "ask mod Fq"), &ask_hash)?,
         nk: reduction.reduce::<Fp>(layouter.namespace(|| "nk mod Fp"), &nk_hash)?,
@@ -93,6 +113,12 @@ pub(super) fn internal_rivk_limbs(
             let nk = hasher.encode_words(nk_words.iter())?;
             prf_expand(&mut hasher, &key, INTERNAL_RIVK_DOMAIN, &[&ak, &nk])
         },
+    )?;
+    declare_intermediate(
+        &mut layouter,
+        "prf_expand_rivk_int",
+        representation::HASH_WORDS,
+        word_cells(&digest),
     )?;
     reduction.reduce::<Scalar>(layouter.namespace(|| "internal rivk mod Fq"), &digest)
 }
@@ -185,7 +211,7 @@ mod tests {
             } else {
                 &limbs.ask
             };
-            let ak_x = spend_validating_key_x(&curve, &reduction, &mut layouter, ask)?;
+            let ak_x = spend_validating_key(&curve, &reduction, &mut layouter, ask)?.x();
             for (row, cell) in core::iter::once(&ak_x)
                 .chain(limbs.nk.iter().map(|word| &**word))
                 .chain(limbs.external_rivk.iter().map(|word| &**word))
