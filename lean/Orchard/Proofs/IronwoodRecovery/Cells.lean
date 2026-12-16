@@ -16,6 +16,11 @@ definition.
   bits in advice columns 51 to 58, eight to a row from the row of the word. The limbs
   of the moduli of the two Pallas fields, which the chip fixes, are `scalarWords`,
   `scalarMaxWords`, `baseWords`, and `baseMaxWords`.
+- `CompleteCurveChip`: a window region of `multiply` holds its four scalar bits in
+  advice columns 5 to 8 (`bits`), the selected point in advice columns 1 and 2
+  (`selected`), and, for the mask `m`, the coefficients of the two interpolation
+  polynomials in fixed columns `13 + 2 * m` and `14 + 2 * m` (`coeff`). `tableCoeff`
+  reads the coefficients of a window from a table of numbers.
 -/
 
 @[expose] public section
@@ -101,5 +106,25 @@ theorem value_baseMaxWords : Reduction.value 4 baseMaxWords + 1 = Halo2.Gadgets.
   norm_num [Reduction.value, Finset.sum_range_succ, baseMaxWords, Halo2.Gadgets.Pasta.p]
 
 end ReductionChip
+
+/-! ## The complete-curve chip -/
+
+namespace CompleteCurveChip
+
+/-- The coefficients that a window region fixes, by mask. -/
+def coeff (r : Region Fp) (mask : ℕ) : Fp × Fp :=
+  (r.fixed (13 + 2 * mask) 0, r.fixed (14 + 2 * mask) 0)
+
+/-- The four scalar bit cells of a window region. -/
+def bits (r : Region Fp) (j : ℕ) : Fp := r.advice (5 + j) 0
+
+/-- The cells of the point that a window region selects. -/
+def selected (r : Region Fp) : Fp × Fp := (r.advice 1 0, r.advice 2 0)
+
+/-- The coefficients of window `w` in a table, by mask. -/
+def tableCoeff (t : List (List ℕ)) (w mask : ℕ) : Fp × Fp :=
+  ((((t.getD w []).getD (2 * mask) 0 : ℕ) : Fp), (((t.getD w []).getD (2 * mask + 1) 0 : ℕ) : Fp))
+
+end CompleteCurveChip
 
 end Orchard.Circuit.IronwoodRecovery
