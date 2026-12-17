@@ -12,6 +12,7 @@ lean/Orchard/Proofs/Complete/FixedPostNu6_2/Ivk/CommitHashRegion.lean linguist-g
 lean/Orchard/Proofs/Complete/FixedPostNu6_2/NoteCommit/HashRegion.lean linguist-generated=true
 lean/Orchard/Proofs/Gadgets/MulFixed/*.lean linguist-generated=true
 lean/Orchard/Proofs/Generators/*.lean linguist-generated=true
+lean/Orchard/Proofs/Sound/IronwoodRecovery/Reduction/Regions.lean linguist-generated=true
 lean/Orchard/Proofs/InsecurePreNu6_2/** linguist-generated=true
 lean/Orchard/Proofs/InsecurePreNu6_2/View.lean linguist-generated=false
 lean/Orchard/Proofs/Sound/InsecurePreNu6_2/** linguist-generated=true

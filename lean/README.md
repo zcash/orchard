@@ -9,7 +9,7 @@ specification to the circuits this crate proves and verifies.
 | `Orchard/Spec/IronwoodJoinSplit.lean` | The IronwoodJoinSplit statement, as the [pqzcash page](https://github.com/zcash/pqzcash/blob/main/ragu-pcs/statement-ironwood-joinsplit.md) gives it. |
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
 | `Orchard/Circuit/IronwoodRecovery.lean` | The transcription of the IronwoodJoinSplit circuit, which recovers ZIP 2005 notes. Generated. |
-| `Orchard/Proofs/IronwoodRecovery/`, `Orchard/Proofs/Sound/IronwoodRecovery/` | The components of the IronwoodJoinSplit circuit that are read as contracts of the halo2 Lean library so far: complete addition, variable-base multiplication, the Poseidon hash, the multiplexer, and the lookup range check. No theorem about the circuit as a whole is proved yet. |
+| `Orchard/Proofs/IronwoodRecovery/`, `Orchard/Proofs/Sound/IronwoodRecovery/` | The components of the IronwoodJoinSplit circuit that are read as contracts of the halo2 Lean library so far: complete addition, variable-base multiplication, the Poseidon hash, the multiplexer, the lookup range check, and the reduction chip. No theorem about the circuit as a whole is proved yet. |
 | `Orchard/Proofs/<version>.lean` | Soundness and completeness of one circuit version for the Action statement: the soundness theorem, and the completeness theorem. |
 | `Orchard/Proofs/` | What the theorems are stated with, and what the soundness and completeness proofs share (see "The layout of the proofs"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs. |
@@ -476,7 +476,7 @@ of `Orchard/Proofs/<version>/`; `Merkle/Levels.lean`, `CommitIvkRows.lean`, and
 `MerklePath/HashToPointRegion.lean`, `MerklePath/LevelRegions.lean`,
 `Ivk/CommitHashRegion.lean`, and `NoteCommit/HashRegion.lean` of
 `Orchard/Proofs/Complete/<version>/`. After regenerating a transcription, for each
-`<version>`:
+`<version>` of the Action circuit:
 
 ```text
 python3 scripts/proofgen/merkle_gen.py <version> .
@@ -484,6 +484,15 @@ python3 scripts/proofgen/sinsemilla_gen.py <version>
 python3 scripts/proofgen/merkle_complete_gen.py <version>
 python3 scripts/proofgen/commit_ivk_region_gen.py <version>
 python3 scripts/proofgen/notecommit_complete_gen.py <version>
+```
+
+The IronwoodJoinSplit circuit has one generated module,
+`Orchard/Proofs/Sound/IronwoodRecovery/Reduction/Regions.lean`: the regions, the
+namespaces, and the components of the reduction chip, each with the contract of the
+halo2 Lean library that it establishes. After regenerating that transcription:
+
+```text
+python3 scripts/proofgen/reduction_gen.py
 ```
 
 ### Window tables
@@ -507,7 +516,8 @@ constant, run the table scripts and then `generators_gen.py`.
 
 ### The scripts
 
-`<version>` is `FixedPostNu6_2`, `InsecurePreNu6_2`, or `PostNu6_3`.
+`<version>` is `FixedPostNu6_2`, `InsecurePreNu6_2`, or `PostNu6_3`. The scripts that
+take a `<version>` are for the Action circuit.
 
 | Script | Writes | Check |
 | --- | --- | --- |
@@ -518,6 +528,7 @@ constant, run the table scripts and then `generators_gen.py`.
 | `scripts/proofgen/merkle_complete_gen.py <version>` | `MerklePath/HashToPointRegion.lean` and `MerklePath/LevelRegions.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` region of each Merkle chip, and the regions of each level of the Merkle path, each with its shape from the gates of the instruction. | `merkle_complete_gen.py --check <version>` |
 | `scripts/proofgen/commit_ivk_region_gen.py <version>` | `Ivk/CommitHashRegion.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` region of `Commit^ivk`, with its shape. | `commit_ivk_region_gen.py --check <version>` |
 | `scripts/proofgen/notecommit_complete_gen.py <version>` | `NoteCommit/HashRegion.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` regions of the two note commitments, each with its shape. | `notecommit_complete_gen.py --check <version>` |
+| `scripts/proofgen/reduction_gen.py` | `Reduction/Regions.lean` of `Orchard/Proofs/Sound/IronwoodRecovery/`: for the reduction chip of the IronwoodJoinSplit circuit, the bound of every range-checked word, the rows of every integer equality, and the contract of every call of `reduce`, `require_base_words`, and `base_words`. | `reduction_gen.py --check`, which also checks the modulus of each `reduce`, and that each integer equality multiplies and adds the limbs that the instruction lays out. |
 | `scripts/proofgen/valuecommit_gen_tables.py <version>` | `Gadgets/MulFixed/ValueCommitV.lean` and `ValueCommitR.lean`. | `valuecommit_gen_tables.py <version> --check` |
 | `scripts/proofgen/commit_ivk_gen_table.py <version>` | `Gadgets/MulFixed/CommitIvkR.lean`. | `commit_ivk_gen_table.py <version> --check` |
 | `scripts/proofgen/notecommit_gen_table.py <version>` | `Gadgets/MulFixed/NoteCommitR.lean`. | `notecommit_gen_table.py <version> --check` |

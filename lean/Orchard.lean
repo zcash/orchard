@@ -12,6 +12,8 @@ public import Orchard.Proofs.PostNu6_3
 public import Orchard.Proofs.Sound.IronwoodRecovery.Mul
 public import Orchard.Proofs.Sound.IronwoodRecovery.Poseidon
 public import Orchard.Proofs.Sound.IronwoodRecovery.Mux
+public import Orchard.Proofs.Sound.IronwoodRecovery.Reduction
+public import Orchard.Proofs.Sound.IronwoodRecovery.Reduction.Regions
 public import Orchard.Proofs.Complete.HonestPath
 public import Orchard.Proofs.Complete.Gadgets.CommitIvk
 public import Orchard.Proofs.Complete.Gadgets.NoteCommit

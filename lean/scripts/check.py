@@ -13,7 +13,9 @@ exits with status 1 if any of them fails, after running them all:
   modules of `FixedPostNu6_2` with the circuit name changed;
 - `merkle_gen.py`, `sinsemilla_gen.py`, `merkle_complete_gen.py`,
   `commit_ivk_region_gen.py`, and `notecommit_complete_gen.py`, for each circuit: the
-  generated modules are what the transcription of that circuit renders to; and
+  generated modules are what the transcription of that circuit renders to;
+- `reduction_gen.py`, for `IronwoodRecovery`: the regions of the reduction chip are
+  what the transcription of that circuit renders to; and
 - the table scripts: the window tables under `Orchard/Proofs/Gadgets/MulFixed/` are what
   the transcriptions fix; and
 - `generators_gen.py`: the certificates and the coordinates under
@@ -48,6 +50,7 @@ def commands():
         yield ["valuecommit_gen_tables.py", circuit, "--check"]
         yield ["commit_ivk_gen_table.py", circuit, "--check"]
         yield ["notecommit_gen_table.py", circuit, "--check"]
+    yield ["reduction_gen.py", "--check", "IronwoodRecovery"]
     yield ["mulfixed_gen_table.py", "--check", "spend-auth", "spendAuthGTable",
            "the spend authorization base `𝒢^Orchard`", TABLES + "SpendAuthG.lean"]
     yield ["mulfixed_base_field_gen_table.py", "--check", "FixedPostNu6_2", "nullifierKTable",
