@@ -24,7 +24,8 @@ Whether a table is the window table of its base is not checked here: the Lean ke
 evaluates the certificates when the library is built.
 
 It does not check the transcriptions themselves against the Rust circuits: for that, run
-the example `transcribe_action_circuit` with `--check` (see `lean/README.md`).
+the examples `transcribe_action_circuit` and `transcribe_recovery_circuit` with `--check`
+(see `lean/README.md`).
 """
 import os
 import subprocess
