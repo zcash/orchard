@@ -39,6 +39,11 @@ pub enum BatchError {
         /// The number of sighashes supplied.
         actual: usize,
     },
+    /// An action's value commitment or `rk` is not a canonical point encoding. That is only
+    /// possible for values parsed inside
+    /// [`with_trusted_encodings`](crate::trusted::with_trusted_encodings) or reddsa's trusted
+    /// scope.
+    InvalidEncoding,
 }
 
 impl fmt::Display for BatchError {
@@ -52,6 +57,10 @@ impl fmt::Display for BatchError {
             BatchError::SighashCountMismatch { expected, actual } => write!(
                 f,
                 "expected {expected} action sighashes, but received {actual}"
+            ),
+            BatchError::InvalidEncoding => write!(
+                f,
+                "an action's value commitment or rk is not a canonical point encoding",
             ),
         }
     }
@@ -93,7 +102,9 @@ impl<'a> BatchValidator<'a> {
     ///
     /// Returns [`BatchError::RestrictionUnsupportedByKey`] if the bundle disables cross-address
     /// transfers but the validator's verifying key's circuit version does not support the
-    /// cross-address restriction; in that case the bundle is not added to the batch.
+    /// cross-address restriction, or [`BatchError::InvalidEncoding`] if an action's value
+    /// commitment or `rk` was parsed inside a trusted scope from invalid bytes; in those cases
+    /// the bundle is not added to the batch.
     pub fn add_bundle<V: Copy + Into<i64>>(
         &mut self,
         bundle: &Bundle<Authorized, V>,
@@ -112,9 +123,10 @@ impl<'a> BatchValidator<'a> {
     ///
     /// Returns [`BatchError::RestrictionUnsupportedByKey`] if the bundle disables cross-address
     /// transfers but the validator's verifying key's circuit version does not support the
-    /// cross-address restriction, or [`BatchError::SighashCountMismatch`] if `sighashes`
-    /// does not contain exactly one digest per action. In either case nothing is queued
-    /// for the bundle.
+    /// cross-address restriction, [`BatchError::InvalidEncoding`] if an action's value
+    /// commitment or `rk` was parsed inside a trusted scope from invalid bytes, or
+    /// [`BatchError::SighashCountMismatch`] if `sighashes` does not contain exactly one
+    /// digest per action. In those cases nothing is queued for the bundle.
     pub fn add_bundle_with_sighashes<V: Copy + Into<i64>>(
         &mut self,
         bundle: &Bundle<Authorized, V>,
@@ -124,6 +136,13 @@ impl<'a> BatchValidator<'a> {
         if !bundle.flags().cross_address_enabled() && !self.vk.supports_cross_address_restriction()
         {
             return Err(BatchError::RestrictionUnsupportedByKey);
+        }
+        let instances = bundle.to_instances();
+        if !instances
+            .iter()
+            .all(|instance| instance.has_valid_encodings())
+        {
+            return Err(BatchError::InvalidEncoding);
         }
 
         let expected = bundle.actions().len();
@@ -152,7 +171,7 @@ impl<'a> BatchValidator<'a> {
         bundle
             .authorization()
             .proof()
-            .add_to_batch(&mut self.proofs, bundle.to_instances());
+            .add_to_batch(&mut self.proofs, instances);
 
         Ok(())
     }
