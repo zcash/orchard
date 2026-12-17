@@ -91,7 +91,7 @@
 //! [SinsemillaCommit]: https://zips.z.cash/protocol/protocol.pdf#concretesinsemillacommit
 //! [ZIP 2005]: https://zips.z.cash/zip-2005
 
-use alloc::{vec, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 
 use crate::{
     constants::{fixed_bases::OrchardBaseFieldBases, OrchardCommitDomains, L_ORCHARD_BASE},
@@ -101,8 +101,8 @@ use crate::{
 };
 use ff::{Field, PrimeField};
 use halo2_gadgets::{
-    blake2b::Blake2bConfig,
-    ecc::chip::{CompleteCurveConfig, FixedPoint as _},
+    blake2b::{Blake2bConfig, CheckedNibble},
+    ecc::chip::{CompleteCurveConfig, EccPoint, FixedPoint as _},
     sinsemilla::{CommitDomains, HashDomains},
     utilities::{
         reduction::{CheckedWord, ReductionConfig},
@@ -110,7 +110,8 @@ use halo2_gadgets::{
     },
 };
 use halo2_proofs::{
-    circuit::{AssignedCell, Layouter, SimpleFloorPlanner, Value},
+    circuit::{self, AssignedCell, CellAnnotation, Layouter, SimpleFloorPlanner, Value},
+    dev::lean,
     plonk::{
         Advice, Circuit, Column, ConstraintSystem, Error, Instance as InstanceColumn, Selector,
     },
@@ -119,7 +120,7 @@ use halo2_proofs::{
 use pasta_curves::pallas::{self, Base as Fp, Scalar};
 
 use self::{
-    keys::{internal_rivk_limbs, legacy_key_limbs, spend_validating_key_x},
+    keys::{internal_rivk_limbs, legacy_key_limbs, spend_validating_key},
     note::{
         base_bits, bind_point_encoding, note_commit, note_hash_limbs, qr_preimage,
         qr_preimage_from_parts, POINT_BITS, PSI_WORD, RHO_WORD, VALUE_WORD,
@@ -141,6 +142,23 @@ mod testing;
 mod tree;
 
 pub use testing::RecoveryBenchmarkFixture;
+
+/// Transcribes the IronwoodJoinSplit circuit for rendering to Lean: its gates, its
+/// regions, and the equalities between their cells.
+///
+/// With `binary_blake2b`, the circuit is the one of the Hinoki proof, which leaves
+/// its BLAKE2b compressions to the binary circuit. Without it, the circuit constrains
+/// them itself.
+///
+/// A transcription holds no witness, so the circuit is synthesized without one.
+pub fn transcribe_recovery_circuit(binary_blake2b: bool) -> Result<lean::Transcription<Fp>, Error> {
+    let (circuit, _) = testing::join_split_fixture();
+    if binary_blake2b {
+        lean::transcribe(&circuit.with_blake2b::<true>().without_witnesses())
+    } else {
+        lean::transcribe(&circuit.without_witnesses())
+    }
+}
 #[cfg(test)]
 mod tests;
 
@@ -182,6 +200,100 @@ const SIGHASH_WORDS: usize = SIGHASH_BYTES / SIGHASH_WORD_BYTES;
 const BALANCE_COLUMN: usize = 2;
 const BALANCE_ROW: usize = 0;
 
+/// The annotation of a value of the IronwoodJoinSplit statement that the circuit
+/// declares: its name in the statement, and how the declared cells represent it.
+///
+/// The names are those of the Action circuit where the two statements share a value.
+/// A value that the statement has for each input or output carries its index, counted
+/// from one as the statement counts.
+///
+/// The circuit also declares what leaves each region that hashes with BLAKE2b: the
+/// hashes, as `prf_expand_*`, and the encoding of each note, as `noterepr_*`. The cells
+/// of such a region differ between the two layouts of the hash, and the declared values
+/// name the same cells in both.
+struct Declared {
+    name: String,
+    representation: Option<&'static str>,
+}
+
+impl CellAnnotation for Declared {
+    fn as_str(&self) -> &str {
+        &self.name
+    }
+
+    fn cell_type(&self) -> Option<&str> {
+        self.representation
+    }
+}
+
+/// How the cells of a declared value represent it.
+mod representation {
+    pub(super) const BYTES: &str = "32 bytes as 64 nibbles, the low nibble of each byte first";
+    pub(super) const BASE_LIMBS: &str =
+        "Pallas base field element as 4 little-endian 64-bit limbs, canonical";
+    pub(super) const SCALAR_LIMBS: &str =
+        "Pallas scalar as 4 little-endian 64-bit limbs, canonical";
+    pub(super) const POINT: &str = "affine Pallas point (x, y), or (0, 0) for the identity";
+    pub(super) const NON_IDENTITY_POINT: &str = "affine Pallas point (x, y), not the identity";
+    pub(super) const HASH_WORDS: &str = "BLAKE2b-512 hash as 8 little-endian 64-bit words";
+    pub(super) const NOTE_WORDS: &str =
+        "encoding of a note as 17 little-endian 64-bit words: g_d, pk_d, v, rho, and psi";
+    pub(super) const DIGEST_LIMBS: &str =
+        "256-bit hash of the rehashed tree as 2 little-endian 128-bit limbs";
+}
+
+/// The name of a value that the statement has for each input or output.
+fn indexed(name: &str, index: usize) -> String {
+    format!("{name}_{}", index + 1)
+}
+
+/// Declares that `cells` hold the auxiliary input `name` of the statement.
+fn declare_value(
+    layouter: &mut impl Layouter<Fp>,
+    name: impl Into<String>,
+    representation: impl Into<Option<&'static str>>,
+    cells: impl IntoIterator<Item = circuit::Cell>,
+) -> Result<(), Error> {
+    let (name, representation) = (name.into(), representation.into());
+    layouter.declare_value(
+        || Declared {
+            name: name.clone(),
+            representation,
+        },
+        || cells,
+    )
+}
+
+/// Declares that `cells` hold the value `name` that the statement derives from its
+/// inputs.
+fn declare_intermediate(
+    layouter: &mut impl Layouter<Fp>,
+    name: impl Into<String>,
+    representation: impl Into<Option<&'static str>>,
+    cells: impl IntoIterator<Item = circuit::Cell>,
+) -> Result<(), Error> {
+    let (name, representation) = (name.into(), representation.into());
+    layouter.declare_intermediate(
+        || Declared {
+            name: name.clone(),
+            representation,
+        },
+        || cells,
+    )
+}
+
+fn nibble_cells(nibbles: &[CheckedNibble]) -> Vec<circuit::Cell> {
+    nibbles.iter().map(|nibble| nibble.cell().cell()).collect()
+}
+
+fn word_cells(words: &[CheckedWord]) -> Vec<circuit::Cell> {
+    words.iter().map(|word| word.cell()).collect()
+}
+
+fn point_cells(point: &EccPoint) -> [circuit::Cell; 2] {
+    [point.x().cell(), point.y().cell()]
+}
+
 /// The initial point and the blinding base of an Orchard Sinsemilla commitment domain.
 fn commit_bases(domain: OrchardCommitDomains) -> (pallas::Affine, pallas::Affine) {
     (domain.hash_domain().Q(), domain.r().generator())
@@ -195,6 +307,7 @@ const ROOT_REGION: &str = "BLAKE3 recovery root";
 #[derive(Clone)]
 struct Config {
     primary: Column<InstanceColumn>,
+    sighash: Column<InstanceColumn>,
     advices: [Column<Advice>; sinsemilla::K],
     /// The leaf and root cells of both paths, which only the binary circuit constrains.
     membership: Column<Advice>,
@@ -256,6 +369,7 @@ impl Config {
         let output_hashes = core::array::from_fn(|_| first_hash.second_lane(meta));
         Self {
             primary,
+            sighash,
             advices,
             membership,
             input_hashes: [first_hash, second_hash],
@@ -310,14 +424,15 @@ impl RootConfig {
         }
     }
 
-    /// Bind both computed root limbs to the public anchor for a nonzero input.
-    /// A zero-value input still computes a root, but need not belong to this tree.
+    /// Bind both computed root limbs to the public anchor for a nonzero input, and
+    /// return them. A zero-value input still computes a root, but need not belong to
+    /// this tree.
     fn bind(
         &self,
         mut layouter: impl Layouter<Fp>,
         path: Option<&RecoveryPath>,
         value: &Cell,
-    ) -> Result<(), Error> {
+    ) -> Result<[Cell; ROOT_LIMBS], Error> {
         let root = path
             .map(|path| {
                 Value::known(
@@ -358,7 +473,8 @@ impl RootConfig {
                 }
                 Ok(())
             },
-        )
+        )?;
+        Ok(root)
     }
 }
 
@@ -428,9 +544,28 @@ fn derive_keys(
         layouter.namespace(|| "legacy key PRFs"),
         sk,
     )?;
-    let ak = spend_validating_key_x(curve, reduction, &mut layouter, &keys.ask)?;
-    let ak = reduction.base_words(layouter.namespace(|| "canonical ak"), &ak)?;
+    declare_intermediate(
+        &mut layouter,
+        "ask",
+        representation::SCALAR_LIMBS,
+        word_cells(&keys.ask),
+    )?;
+    let ak = spend_validating_key(curve, reduction, &mut layouter, &keys.ask)?;
+    declare_intermediate(
+        &mut layouter,
+        "ak_P",
+        representation::POINT,
+        point_cells(&ak),
+    )?;
+    let ak = reduction.base_words(layouter.namespace(|| "canonical ak"), &ak.x())?;
     let nk = reduction.base_from_words(layouter.namespace(|| "nk"), &keys.nk)?;
+    declare_intermediate(&mut layouter, "nk", None, [nk.cell()])?;
+    declare_intermediate(
+        &mut layouter,
+        "rivk_ext",
+        representation::SCALAR_LIMBS,
+        word_cells(&keys.external_rivk),
+    )?;
     let internal_rivk = internal_rivk_limbs(
         randomness_hash,
         reduction,
@@ -438,6 +573,12 @@ fn derive_keys(
         &keys.external_rivk,
         &ak,
         &keys.nk,
+    )?;
+    declare_intermediate(
+        &mut layouter,
+        "rivk_int",
+        representation::SCALAR_LIMBS,
+        word_cells(&internal_rivk),
     )?;
 
     // `ivk = Commit^ivk_rivk(ak, nk)` for each scope, and neither may be zero. The two
@@ -459,16 +600,19 @@ fn derive_keys(
     };
     let external = derive_ivk("external ivk", &keys.external_rivk)?;
     let internal = derive_ivk("internal ivk", &internal_rivk)?;
+    declare_intermediate(&mut layouter, "ivk_ext", None, [external.cell()])?;
+    declare_intermediate(&mut layouter, "ivk_int", None, [internal.cell()])?;
     Ok((nk, [external, internal]))
 }
 
 impl InputNote {
     /// Open the note under one of the shared incoming viewing keys, and return its
-    /// nullifier and its value.
+    /// nullifier and its value. `index` is the index of the input, counted from zero.
     fn open(
         &self,
         config: &Config,
         mut layouter: impl Layouter<Fp>,
+        index: usize,
         nk: &Cell,
         ivks: &[Cell; 2],
         hash: &Blake2bConfig,
@@ -486,7 +630,14 @@ impl InputNote {
             hash,
             reduction,
             layouter.namespace(|| "ZIP 2005 note hash"),
+            &indexed("old", index),
             &preimage,
+        )?;
+        declare_intermediate(
+            &mut layouter,
+            indexed("rcm_old", index),
+            representation::SCALAR_LIMBS,
+            word_cells(&rcm),
         )?;
         let rho_words = reduction.require_base_words(
             layouter.namespace(|| "canonical rho"),
@@ -499,6 +650,12 @@ impl InputNote {
             &words,
             &rcm,
         )?;
+        declare_intermediate(
+            &mut layouter,
+            indexed("cm_old", index),
+            representation::POINT,
+            point_cells(&commitment),
+        )?;
 
         // Diversified address integrity, under the incoming viewing key of the scope
         // that the input selects.
@@ -508,6 +665,12 @@ impl InputNote {
             self.scope
                 .map(|scope| Fp::from(u64::from(scope == Scope::Internal))),
         )?;
+        declare_value(
+            &mut layouter,
+            indexed("internal", index),
+            None,
+            [scope.cell()],
+        )?;
         let [external, internal] = ivks;
         let ivk = payment.mux(
             layouter.namespace(|| "select input ivk"),
@@ -515,9 +678,16 @@ impl InputNote {
             external,
             internal,
         )?;
+        declare_intermediate(&mut layouter, indexed("ivk", index), None, [ivk.cell()])?;
         let g_d = curve.nonidentity_point(
             layouter.namespace(|| "diversified base"),
             rigidity::point("diversified base", self.g_d),
+        )?;
+        declare_value(
+            &mut layouter,
+            indexed("g_d_old", index),
+            representation::NON_IDENTITY_POINT,
+            [g_d.x().cell(), g_d.y().cell()],
         )?;
         bind_point_encoding(
             reduction,
@@ -527,6 +697,12 @@ impl InputNote {
         )?;
         let pk_d =
             curve.multiply_variable_base_field(layouter.namespace(|| "[ivk] gd"), &g_d, &ivk)?;
+        declare_intermediate(
+            &mut layouter,
+            indexed("pk_d_old", index),
+            representation::POINT,
+            point_cells(&pk_d),
+        )?;
         bind_point_encoding(
             reduction,
             layouter.namespace(|| "bind pkd"),
@@ -537,6 +713,8 @@ impl InputNote {
         // Nullifier integrity.
         let rho = reduction.base_from_words(layouter.namespace(|| "rho"), &rho_words)?;
         let psi = reduction.base_from_words(layouter.namespace(|| "psi"), &psi_words)?;
+        declare_value(&mut layouter, indexed("rho_old", index), None, [rho.cell()])?;
+        declare_intermediate(&mut layouter, indexed("psi_old", index), None, [psi.cell()])?;
         let prf = payment.hash(
             layouter.namespace(|| "Orchard nullifier PRF"),
             [nk.clone(), rho.clone()],
@@ -561,15 +739,22 @@ impl InputNote {
 
         // Hinoki's binary trace checks the path for each nonzero input.
         let value = (*words[VALUE_WORD]).clone();
+        declare_value(&mut layouter, indexed("v_old", index), None, [value.cell()])?;
         payment.bind_recovery_leaf(
             layouter.namespace(|| "recovery leaf"),
             &commitment.x(),
             &rho,
         )?;
-        config.root.bind(
+        let root = config.root.bind(
             layouter.namespace(|| "recovery root"),
             self.path.as_ref(),
             &value,
+        )?;
+        declare_intermediate(
+            &mut layouter,
+            indexed("root", index),
+            representation::DIGEST_LIMBS,
+            root.iter().map(|limb| limb.cell()),
         )?;
         Ok((nullifier, value))
     }
@@ -577,11 +762,13 @@ impl InputNote {
 
 impl OutputNote {
     /// Commit to the note, with its `rho` bound to `nullifier`, the nullifier of the
-    /// input at the same index. Return its extracted commitment and its value.
+    /// input at the same index. Return its extracted commitment and its value. `index`
+    /// is the index of the output, counted from zero.
     fn commit(
         &self,
         config: &Config,
         mut layouter: impl Layouter<Fp>,
+        index: usize,
         nullifier: &Cell,
         hash: &Blake2bConfig,
     ) -> Result<(Cell, Cell), Error> {
@@ -598,11 +785,30 @@ impl OutputNote {
                 qr_preimage_from_parts(rseed, g_d, pk_d, value, rho)
             })
             .transpose_array();
-        let (words, _, rcm) = note_hash_limbs(
+        let (words, psi_words, rcm) = note_hash_limbs(
             hash,
             reduction,
             layouter.namespace(|| "ZIP 2005 output note hash"),
+            &indexed("new", index),
             &preimage,
+        )?;
+        declare_value(
+            &mut layouter,
+            indexed("v_new", index),
+            None,
+            [words[VALUE_WORD].cell()],
+        )?;
+        declare_intermediate(
+            &mut layouter,
+            indexed("psi_new", index),
+            representation::BASE_LIMBS,
+            word_cells(&psi_words),
+        )?;
+        declare_intermediate(
+            &mut layouter,
+            indexed("rcm_new", index),
+            representation::SCALAR_LIMBS,
+            word_cells(&rcm),
         )?;
 
         // Bind the canonical rho absorbed by both PRFs to the corresponding input nullifier.
@@ -616,6 +822,12 @@ impl OutputNote {
             || "bind output rho to input nullifier",
             |mut region| region.constrain_equal(note_rho.cell(), nullifier.cell()),
         )?;
+        declare_intermediate(
+            &mut layouter,
+            indexed("rho_new", index),
+            None,
+            [note_rho.cell()],
+        )?;
 
         let (commitment, bits) = note_commit(
             curve,
@@ -624,7 +836,19 @@ impl OutputNote {
             &words,
             &rcm,
         )?;
+        declare_intermediate(
+            &mut layouter,
+            indexed("cm_new", index),
+            representation::POINT,
+            point_cells(&commitment),
+        )?;
         let g_d = curve.point(layouter.namespace(|| "output gd"), self.g_d)?;
+        declare_value(
+            &mut layouter,
+            indexed("g_d_new", index),
+            representation::POINT,
+            point_cells(&g_d),
+        )?;
         reduction.require_nonzero(layouter.namespace(|| "nonidentity gd"), &g_d.y())?;
         bind_point_encoding(
             reduction,
@@ -633,6 +857,12 @@ impl OutputNote {
             &bits[..POINT_BITS],
         )?;
         let pk_d = curve.point(layouter.namespace(|| "output pkd"), self.pk_d)?;
+        declare_value(
+            &mut layouter,
+            indexed("pk_d_new", index),
+            representation::POINT,
+            point_cells(&pk_d),
+        )?;
         bind_point_encoding(
             reduction,
             layouter.namespace(|| "bind output pkd"),
@@ -678,6 +908,19 @@ impl<const BINARY_BLAKE2B: bool> Circuit<Fp> for IronwoodJoinSplit<BINARY_BLAKE2
         config.input_hashes[0].load_table(&mut layouter)?;
         config.curve.load(&mut layouter)?;
         let instance = config.primary;
+        for (name, column, row) in [
+            ("anchor_low", config.primary, ROOT_ROW),
+            ("anchor_high", config.primary, ROOT_ROW + 1),
+            ("nf_old_1", config.primary, NULLIFIER_ROW),
+            ("nf_old_2", config.primary, NULLIFIER_ROW + 1),
+            ("cmx_1", config.primary, COMMITMENT_ROW),
+            ("cmx_2", config.primary, COMMITMENT_ROW + 1),
+            ("sighash_low", config.sighash, 0),
+            ("sighash_high", config.sighash, 1),
+            ("v_net", config.payment.balance.instance(), BALANCE_ROW),
+        ] {
+            layouter.declare_instance(|| name, column, row)?;
+        }
         let sk = self.sk.as_ref().map(|sk| *sk.to_bytes());
         let (nk, ivks) = derive_keys(&config, layouter.namespace(|| "shared keys"), sk)?;
 
@@ -687,6 +930,7 @@ impl<const BINARY_BLAKE2B: bool> Circuit<Fp> for IronwoodJoinSplit<BINARY_BLAKE2
             let (nullifier, value) = input.open(
                 &config,
                 layouter.namespace(|| format!("input {index}")),
+                index,
                 &nk,
                 &ivks,
                 &config.input_hashes[index],
@@ -697,6 +941,7 @@ impl<const BINARY_BLAKE2B: bool> Circuit<Fp> for IronwoodJoinSplit<BINARY_BLAKE2
             let (commitment, value) = output.commit(
                 &config,
                 layouter.namespace(|| format!("output {index}")),
+                index,
                 &nullifier,
                 &config.output_hashes[index],
             )?;

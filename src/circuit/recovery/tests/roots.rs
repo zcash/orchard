@@ -62,11 +62,13 @@ impl Circuit<Fp> for RootFixture {
             config.value,
             Value::known(Fp::from(self.value)),
         )?;
-        config.bind(
-            layouter.namespace(|| "recovery root"),
-            Some(&self.path),
-            &value,
-        )
+        config
+            .bind(
+                layouter.namespace(|| "recovery root"),
+                Some(&self.path),
+                &value,
+            )
+            .map(|_| ())
     }
 }
 

@@ -16,23 +16,32 @@ impl super::Bundle {
     ///
     /// This is used by the Signer role to produce the transaction sighash.
     ///
+    /// A bundle whose anchor is deferred ([ZIP 374]) has no anchor in its effects.
+    /// Deferral is only possible for transaction formats whose txid digest excludes the
+    /// anchor, so the sighash does not depend on it.
+    ///
     /// [regular `Bundle`]: crate::Bundle
+    /// [ZIP 374]: https://zips.z.cash/zip-0374
     pub fn extract_effects<V: TryFrom<i64>>(
         &self,
     ) -> Result<Option<crate::Bundle<EffectsOnly, V>>, TxExtractorError> {
-        self.to_tx_data(Some(self.anchor), |_| Ok(()), |_| Ok(EffectsOnly))
+        self.to_tx_data(|bundle| Ok(bundle.anchor), |_| Ok(()), |_| Ok(EffectsOnly))
     }
 
     /// Extracts a fully authorized [regular `Bundle`] from this PCZT bundle.
     ///
     /// This is used by the Transaction Extractor role to produce the final transaction.
     ///
+    /// Returns [`TxExtractorError::AnchorDeferred`] if the bundle has actions and its
+    /// anchor is still deferred ([ZIP 374]).
+    ///
     /// [regular `Bundle`]: crate::Bundle
+    /// [ZIP 374]: https://zips.z.cash/zip-0374
     pub fn extract<V: TryFrom<i64>>(
         &self,
     ) -> Result<Option<crate::Bundle<Unbound, V>>, TxExtractorError> {
         let bundle = self.to_tx_data(
-            self.anchor,
+            |bundle| bundle.anchor.ok_or(TxExtractorError::AnchorDeferred),
             |action| {
                 action
                     .spend
@@ -69,20 +78,29 @@ impl super::Bundle {
         Ok(bundle)
     }
 
-    /// Converts this PCZT bundle into a regular bundle with the given authorizations.
-    fn to_tx_data<A, V, E, F, G>(
+    /// Converts this PCZT bundle into a regular bundle with the given anchor and
+    /// authorizations.
+    ///
+    /// Returns `Ok(None)` for a bundle without actions, without calling `anchor`.
+    fn to_tx_data<A, V, E, H, F, G>(
         &self,
-        anchor: A::Anchor,
+        anchor: H,
         action_auth: F,
         bundle_auth: G,
     ) -> Result<Option<crate::Bundle<A, V>>, E>
     where
         A: Authorization,
         E: From<TxExtractorError>,
+        H: FnOnce(&Self) -> Result<A::Anchor, E>,
         F: Fn(&Action) -> Result<<A as Authorization>::SpendAuth, E>,
         G: FnOnce(&Self) -> Result<A, E>,
         V: TryFrom<i64>,
     {
+        if self.actions.is_empty() {
+            return Ok(None);
+        }
+        let anchor = anchor(self)?;
+
         let actions = self
             .actions
             .iter()
@@ -127,6 +145,11 @@ impl super::Bundle {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum TxExtractorError {
+    /// The bundle's anchor is deferred ([ZIP 374]); it must be installed through the
+    /// Updater role, and the bundle proven against it, before extraction.
+    ///
+    /// [ZIP 374]: https://zips.z.cash/zip-0374
+    AnchorDeferred,
     /// The Transaction Extractor role requires `bsk` to be set.
     MissingBindingSignatureSigningKey,
     /// The Transaction Extractor role requires `zkproof` to be set.
@@ -185,6 +208,9 @@ impl From<crate::bundle::BundleError> for TxExtractorError {
 impl fmt::Display for TxExtractorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            TxExtractorError::AnchorDeferred => {
+                write!(f, "the anchor must be installed before the Transaction Extractor role")
+            }
             TxExtractorError::MissingBindingSignatureSigningKey => {
                 write!(f, "`bsk` must be set for the Transaction Extractor role")
             }

@@ -161,6 +161,11 @@ impl BalanceConfig {
         }
     }
 
+    /// The instance column of the signed balance.
+    pub(super) fn instance(&self) -> Column<Instance> {
+        self.balance
+    }
+
     /// Bind the signed difference between input and output note values to the instance.
     pub(super) fn enforce(
         &self,

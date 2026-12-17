@@ -3,7 +3,7 @@
 //! The hash derives `psi` and `rcm` for each input and output from its `rseed` and
 //! note fields. `NoteCommit` absorbs the same encoded fields.
 
-use alloc::vec::Vec;
+use alloc::{format, vec::Vec};
 
 use ff::PrimeField;
 use group::{Curve, GroupEncoding};
@@ -26,9 +26,9 @@ use halo2_gadgets::{
 };
 
 use super::{
-    commit_bases, pallas,
+    commit_bases, declare_intermediate, declare_value, nibble_cells, pallas,
     prf_expand::{prf_expand, PSI_DOMAIN},
-    Cell, Fp, Scalar, FIELD_BYTES, FIELD_WORDS, WORD_BITS, WORD_BYTES,
+    representation, word_cells, Cell, Fp, Scalar, FIELD_BYTES, FIELD_WORDS, WORD_BITS, WORD_BYTES,
 };
 
 // ZIP 2005 frames the preimage of `rcm` as `rseed`, a domain byte, and the encoding of
@@ -57,13 +57,17 @@ pub(super) type NoteHashLimbs = (Vec<CheckedWord>, CanonicalWords<Fp>, Canonical
 /// Returns the encoding of the note as radix-2^64 words, in which `psi` is bound to
 /// its derivation from `rseed` and `rho`, the canonical limbs of that `psi`, and the
 /// limbs of `rcm`.
+///
+/// Declares `rseed`, the encoding of the note, and the two hashes, each under its name
+/// followed by `_` and `note`, which says which note of the statement this is.
 pub(super) fn note_hash_limbs(
     hash: &Blake2bConfig,
     reduction: &ReductionConfig,
     mut layouter: impl Layouter<Fp>,
+    note: &str,
     preimage: &[Value<u8>; PREIMAGE_BYTES],
 ) -> Result<NoteHashLimbs, Error> {
-    let (digest, psi_digest, note_words) = layouter.assign_region(
+    let (digest, psi_digest, note_words, rseed) = layouter.assign_region(
         || "ZIP 2005 BLAKE2b",
         |mut region| {
             let mut hasher = Blake2bHasher::new(hash, &mut region)?;
@@ -83,8 +87,32 @@ pub(super) fn note_hash_limbs(
                 ZIP2005_ORCHARD_QR_RCM_DOMAIN_SEPARATOR,
                 &[&note],
             )?;
-            Ok((digest, psi_digest, note_words))
+            Ok((digest, psi_digest, note_words, rseed))
         },
+    )?;
+    declare_value(
+        &mut layouter,
+        format!("rseed_{note}"),
+        representation::BYTES,
+        nibble_cells(&rseed),
+    )?;
+    declare_intermediate(
+        &mut layouter,
+        format!("noterepr_{note}"),
+        representation::NOTE_WORDS,
+        word_cells(&note_words),
+    )?;
+    declare_intermediate(
+        &mut layouter,
+        format!("prf_expand_psi_{note}"),
+        representation::HASH_WORDS,
+        word_cells(&psi_digest),
+    )?;
+    declare_intermediate(
+        &mut layouter,
+        format!("prf_expand_rcm_{note}"),
+        representation::HASH_WORDS,
+        word_cells(&digest),
     )?;
     let derived_psi =
         reduction.reduce::<Fp>(layouter.namespace(|| "Pallas base reduction"), &psi_digest)?;
@@ -262,6 +290,7 @@ mod tests {
                 &hash,
                 &reduction,
                 layouter.namespace(|| "QR note hash"),
+                "old_1",
                 &self.preimage,
             )?;
             for (index, word) in rcm.iter().enumerate() {

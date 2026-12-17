@@ -1,6 +1,6 @@
 [package]
 name = "orchard"
-version = "0.17.0-pre.0"
+version = "0.17.0"
 authors = [
     "Sean Bowe <ewillbefull@gmail.com>",
     "Jack Grigg <thestr4d@gmail.com>",
@@ -75,20 +75,21 @@ plotters = { version = "0.3.0", optional = true }
 memuse = { version = "0.2.2", default-features = false }
 proptest = { version = "1", optional = true }
 
-# Recovery needs the unreleased Hinoki backend and gadgets in Halo 2 PR #1019.
-# Cargo ignores a dependency's [patch] entries, so pin the three Halo 2 crates
-# together here until compatible releases are available.
+# Recovery needs the unreleased Hinoki backend and gadgets in Halo 2 PR #1019, and the
+# circuits declare their protocol-level values, and are rendered to Lean, with the APIs
+# of Halo 2 PR #1036. Cargo ignores a dependency's [patch] entries, so pin the three
+# Halo 2 crates together here, to a revision of a branch that merges the two.
 [dependencies.halo2_gadgets]
 version = "0.6"
 git = "https://github.com/zcash/halo2.git"
-rev = "687299c0d0002c7cc9521eb68eef061ad8ff9f05"
+rev = "cdd334955b551ea09c60bf81d225ae2975a8ae44"
 optional = true
 default-features = false
 
 [dependencies.halo2_proofs]
 version = "0.4"
 git = "https://github.com/zcash/halo2.git"
-rev = "687299c0d0002c7cc9521eb68eef061ad8ff9f05"
+rev = "cdd334955b551ea09c60bf81d225ae2975a8ae44"
 optional = true
 default-features = false
 features = ["batch", "floor-planner-v1-legacy-pdqsort"]
@@ -97,7 +98,7 @@ features = ["batch", "floor-planner-v1-legacy-pdqsort"]
 package = "halo2_poseidon"
 version = "0.2"
 git = "https://github.com/zcash/halo2.git"
-rev = "687299c0d0002c7cc9521eb68eef061ad8ff9f05"
+rev = "cdd334955b551ea09c60bf81d225ae2975a8ae44"
 
 [dev-dependencies]
 criterion = "0.5"
@@ -112,7 +113,7 @@ shardtree = "0.8"
 [dev-dependencies.halo2_gadgets]
 version = "0.6"
 git = "https://github.com/zcash/halo2.git"
-rev = "687299c0d0002c7cc9521eb68eef061ad8ff9f05"
+rev = "cdd334955b551ea09c60bf81d225ae2975a8ae44"
 features = ["test-dependencies"]
 
 [target.'cfg(unix)'.dev-dependencies]
@@ -137,6 +138,14 @@ test-dependencies = ["proptest", "rand/std", "rand/std_rng"]
 zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroize"]
 # Sinsemilla's position-weighted tables, built on first use, covering Orchard Merkle messages.
 runtime-precomputation = ["sinsemilla/merkle-table"]
+
+[[example]]
+name = "transcribe_action_circuit"
+required-features = ["circuit"]
+
+[[example]]
+name = "transcribe_recovery_circuit"
+required-features = ["recovery-circuit"]
 
 [[bench]]
 name = "note_decryption"
