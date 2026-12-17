@@ -7,6 +7,12 @@ and this project adheres to Rust's notion of
 
 ## [Unreleased]
 
+### Added
+- The `circuit-fixtures` feature flag, enabling
+  `halo2_proofs/unstable-circuit-fixtures`. It gates a test-only dump of the
+  Action circuit's constraint system and layout, for cross-checking downstream
+  circuit models, and adds no public API.
+
 ## [0.17.0] - 2026-12-13
 
 ### Added
