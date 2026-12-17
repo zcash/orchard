@@ -5,9 +5,11 @@ reads for the window table `rows` of the base with the coordinates `base`, in a
 multiplication whose last window is window `m`: the multiples of the base that the
 windows hold, the slope of each addition that derives one from another, and a square
 root of `y + z` and of `5 * (z - y)` for each. `render_cert` renders it as a Lean
-term. Nothing here decides whether a table is right: a certificate for a table that is
-not the window table of the base does not pass the check, which the Lean kernel
-evaluates.
+term. `multiply_cert(m, base)` is the certificate that
+`Halo2.Gadgets.Ecc.CompleteCurve.Multiply.Cert.check` reads for a window table of the
+complete-curve chip, which `render_multiply_cert` renders. Nothing here decides whether
+a table is right: a certificate for a table that is not the window table of the base
+does not pass the check, which the Lean kernel evaluates.
 
 `rust_point(path, name)` reads the coordinates of a point from the constant `name` of
 a Rust source file of the crate, which holds them as two arrays of 32 little-endian
@@ -64,7 +66,11 @@ def sqrt(a):
     return x
 
 
-def window_cert(rows, m, base):
+def multiples(m, base, size):
+    """The multiples of a base that the windows of a multiplication hold, for windows of
+    `size` entries of which the last is window `m`, with the slope of each addition
+    that derives one from another, the sums of the first entries of the windows, and
+    the slope of each addition that derives one sum from another."""
     points, slopes, sums, sum_slopes = [], [], [(0, 0), (0, 0)], [0]
     power, total = base, None
     for w in range(m + 1):
@@ -79,17 +85,26 @@ def window_cert(rows, m, base):
         else:
             first, l = (total[0], (P - total[1]) % P), 0
         pts, ls = [first], [l]
-        for _ in range(7):
+        for _ in range(size - 1):
             nxt, l = add(pts[-1], power)
             pts.append(nxt)
             ls.append(l)
         points.append(pts)
         slopes.append(ls)
-        power = pts[6]
+        power = pts[size - 2]
+    return dict(points=points, slopes=slopes, sums=sums, sumSlopes=sum_slopes)
+
+
+def window_cert(rows, m, base):
+    cert = multiples(m, base, 8)
+    points = cert['points']
     roots = [[sqrt(y + rows[w][8]) for (_, y) in points[w]] for w in range(m + 1)]
     non_roots = [[sqrt(5 * (rows[w][8] - y)) for (_, y) in points[w]] for w in range(m + 1)]
-    return dict(base=base, points=points, slopes=slopes, sums=sums, sumSlopes=sum_slopes,
-                roots=roots, nonRoots=non_roots)
+    return dict(cert, base=base, roots=roots, nonRoots=non_roots)
+
+
+def multiply_cert(m, base):
+    return multiples(m, base, 16)
 
 
 def _num_list(values, indent):
@@ -115,4 +130,15 @@ def render_cert(cert):
         '    sumSlopes := ' + _num_list(cert['sumSlopes'], '    '),
         '    roots := ' + _nested(cert['roots'], _num_list),
         '    nonRoots := ' + _nested(cert['nonRoots'], _num_list) + ' }',
+    ])
+
+
+def render_multiply_cert(cert):
+    """The fields of a `Halo2.Gadgets.Ecc.CompleteCurve.Multiply.Cert`, as the lines of
+    a structure instance."""
+    return '\n'.join([
+        '  { points := ' + _nested(cert['points'], _pair_list),
+        '    slopes := ' + _nested(cert['slopes'], _num_list),
+        '    sums := ' + _pair_list(cert['sums'], '    '),
+        '    sumSlopes := ' + _num_list(cert['sumSlopes'], '    ') + ' }',
     ])
