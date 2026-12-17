@@ -73,7 +73,8 @@ impl fmt::Display for Error {
 
 /// Renders the transcription of the circuit `name` as the Lean module
 /// `Orchard.Circuit.<name>`, whose `Prop` for the whole circuit is `definition`.
-/// Returns the name of the file and its contents, which start with `header`.
+/// Returns the path of the file under `Orchard/Circuit`, with a directory for each
+/// dot of `name`, and its contents, which start with `header`.
 pub fn module(
     name: &'static str,
     definition: &str,
@@ -90,7 +91,10 @@ pub fn module(
             circuit: name,
             source,
         })?;
-    Ok((format!("{name}.lean"), format!("{header}{module}")))
+    Ok((
+        format!("{}.lean", name.replace('.', "/")),
+        format!("{header}{module}"),
+    ))
 }
 
 /// Writes the files that `render` gives, as their names and contents, or with

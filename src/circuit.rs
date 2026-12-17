@@ -1469,6 +1469,9 @@ mod layout_dump;
 #[cfg(feature = "recovery-circuit")]
 mod recovery;
 
+#[cfg(feature = "recovery-circuit")]
+pub use recovery::transcribe_recovery_circuit;
+
 #[cfg(test)]
 mod benchmark;
 

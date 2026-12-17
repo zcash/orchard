@@ -106,7 +106,7 @@ multicore = ["std", "dep:rayon", "halo2_proofs?/multicore"]
 dev-graph = ["halo2_proofs?/dev-graph", "image", "plotters"]
 verifier-fingerprint = ["circuit", "halo2_proofs/unstable-verifier-fingerprint"]
 circuit-fixtures = ["circuit", "halo2_proofs/unstable-circuit-fixtures"]
-recovery-circuit = ["circuit", "dep:blake3", "halo2_gadgets/unstable-binary-circuits"]
+recovery-circuit = ["circuit", "dep:blake3", "halo2_gadgets/unstable-binary-circuits", "test-dependencies"]
 test-dependencies = ["proptest", "rand/std", "rand/std_rng"]
 zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroize"]
 # Sinsemilla's position-weighted tables, built on first use, covering Orchard Merkle messages.
@@ -115,6 +115,10 @@ runtime-precomputation = ["sinsemilla/merkle-table"]
 [[example]]
 name = "transcribe_action_circuit"
 required-features = ["circuit"]
+
+[[example]]
+name = "transcribe_recovery_circuit"
+required-features = ["recovery-circuit"]
 
 [[bench]]
 name = "note_decryption"

@@ -105,6 +105,7 @@ use halo2_proofs::{
         self, binary::WordAdditions, AssignedCell, CellAnnotation, Layouter, SimpleFloorPlanner,
         Value,
     },
+    dev::lean,
     plonk::{
         Advice, Circuit, Column, ConstraintSystem, Error, Instance as InstanceColumn, Selector,
     },
@@ -132,10 +133,25 @@ mod membership;
 mod note;
 mod payment;
 mod prf_expand;
-#[cfg(test)]
 mod testing;
 mod tree;
 
+/// Transcribes the IronwoodJoinSplit circuit for rendering to Lean: its gates, its
+/// regions, and the equalities between their cells.
+///
+/// With `binary_blake2b`, the circuit is the one of the Hinoki proof, which leaves
+/// its BLAKE2b compressions to the binary circuit. Without it, the circuit constrains
+/// them itself.
+///
+/// A transcription holds no witness, so the circuit is synthesized without one.
+pub fn transcribe_recovery_circuit(binary_blake2b: bool) -> Result<lean::Transcription<Fp>, Error> {
+    let (circuit, _) = testing::join_split_fixture();
+    if binary_blake2b {
+        lean::transcribe(&circuit.with_blake2b::<true>().without_witnesses())
+    } else {
+        lean::transcribe(&circuit.without_witnesses())
+    }
+}
 #[cfg(test)]
 mod tests;
 
