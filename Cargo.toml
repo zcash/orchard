@@ -143,6 +143,10 @@ runtime-precomputation = ["sinsemilla/merkle-table"]
 name = "transcribe_action_circuit"
 required-features = ["circuit"]
 
+[[example]]
+name = "transcribe_recovery_circuit"
+required-features = ["recovery-circuit"]
+
 [[bench]]
 name = "note_decryption"
 harness = false

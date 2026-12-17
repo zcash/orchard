@@ -1470,6 +1470,9 @@ mod recovery;
 #[cfg(feature = "recovery-circuit")]
 pub use recovery::RecoveryBenchmarkFixture;
 
+#[cfg(feature = "recovery-circuit")]
+pub use recovery::transcribe_recovery_circuit;
+
 #[cfg(test)]
 mod benchmark;
 
