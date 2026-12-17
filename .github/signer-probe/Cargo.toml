@@ -1,0 +1,28 @@
+# A minimal `no_std` firmware image that signs an Orchard PCZT action the way a
+# hardware signer does. CI builds it for a Cortex-M target and measures it; see
+# `check.sh` next to this file. It is not part of the orchard package.
+[package]
+name = "orchard-signer-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+orchard = { path = "../..", default-features = false }
+rand_core = { version = "0.10", default-features = false }
+zip32 = { version = "0.3", default-features = false }
+# orchard's `no_std` build needs these features on its transitive dependencies,
+# exactly as in the `build-nostd` CI job.
+lazy_static = { version = "1", default-features = false, features = ["spin_no_std"] }
+typenum = { version = "1", default-features = false }
+
+# Keep this crate out of any enclosing workspace.
+[workspace]
+
+# Firmware is built for size, with link-time optimization, as a signer would.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false

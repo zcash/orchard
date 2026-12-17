@@ -67,6 +67,11 @@ and is a payment-protocol crate, so some librustzcash conventions about database
     it: build a release binary that calls the new API and one that does not,
     compare their sizes, and check with `nm` that the data is absent when the
     API is unused.
+  - CI enforces this with `.github/signer-probe/check.sh`, which builds a
+    `no_std` signer for `thumbv7em-none-eabihf` and fails on verification-only
+    symbols, on new large data objects, and on exceeding a flash budget. If a
+    change must grow the signer, update the budget or allowlist there and
+    justify it in the PR description.
 
 ## Testing
 
