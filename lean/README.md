@@ -9,10 +9,10 @@ specification to the circuits this crate proves and verifies.
 | `Orchard/Spec/IronwoodJoinSplit.lean` | The IronwoodJoinSplit statement, as the [pqzcash page](https://github.com/zcash/pqzcash/blob/main/ragu-pcs/statement-ironwood-joinsplit.md) gives it. |
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
 | `Orchard/Circuit/IronwoodRecovery/Arithmetic.lean` | The transcription of the arithmetic circuit of the IronwoodJoinSplit proof, which recovers ZIP 2005 notes. Generated. |
-| `Orchard/Proofs/IronwoodRecovery.lean` | Soundness of the IronwoodJoinSplit circuit for the IronwoodJoinSplit statement. |
-| `Orchard/Proofs/IronwoodRecovery/` | What both directions share: the declared values of an assignment and the relations of the binary circuit (`View.lean`); the hashes that the statement names of them (`HashBindings.lean`); the wiring of the BLAKE2b regions (`Blake2b.lean`, and the generated `Blake2b/Regions.lean`); that the digests are those hashes, from the constraints of the hash regions and what the binary circuit binds (`Hashes.lean`); byte sequences from nibbles (`Nibbles.lean`); the bits of the encoding of a note (`NoteBits.lean`); the cells of the reduction and complete-curve chips by role (`Cells.lean`), and the regions of the complete-curve chip by number (the generated `CompleteCurveRegions.lean`); what the proofs need of the constants (`Constants.lean`); that the constants are those of the generators (`Generators.lean`); and the tables. |
+| `Orchard/Proofs/IronwoodRecovery.lean` | Soundness and completeness of the IronwoodJoinSplit circuit for the IronwoodJoinSplit statement. |
+| `Orchard/Proofs/IronwoodRecovery/` | What both directions share: the declared values of an assignment and the relations of the binary circuit (`View.lean`); the hashes that the statement names of them (`HashBindings.lean`); the wiring of the BLAKE2b regions (`Blake2b.lean`, and the generated `Blake2b/Regions.lean`); that, of an assignment that satisfies the circuit, the binary circuit binds the cells of the BLAKE2b calls exactly when the digests are those hashes (`Hashes.lean`, `Bindings.lean`); byte sequences from nibbles (`Nibbles.lean`); the bits of the encoding of a note (`NoteBits.lean`); the cells of the reduction and complete-curve chips by role (`Cells.lean`), and the regions of the complete-curve chip by number (the generated `CompleteCurveRegions.lean`); what the proofs need of the constants (`Constants.lean`); that the constants are those of the generators (`Generators.lean`); and the tables. |
 | `Orchard/Proofs/Sound/IronwoodRecovery/` | The soundness proof: each component read as a contract of the halo2 Lean library, then each namespace of the circuit. |
-| `Orchard/Proofs/Complete/IronwoodRecovery/` | The components of the IronwoodJoinSplit circuit that are proved satisfiable so far: `reduce`, `require_base_words`, and `base_words` of the reduction chip, and `multiply`, `sinsemilla_hash`, `blind`, and `sinsemilla_commit` of the complete-curve chip, each with cells that hold its honest input and output. |
+| `Orchard/Proofs/Complete/IronwoodRecovery.lean`, `Orchard/Proofs/Complete/IronwoodRecovery/` | The completeness proof: the cells of each namespace from the values they are made of, and those values for an honest prover. |
 | `Orchard/Proofs/<version>.lean` | Soundness and completeness of one circuit version for the Action statement: the soundness theorem, and the completeness theorem. |
 | `Orchard/Proofs/` | What the theorems are stated with, and what the soundness and completeness proofs share (see "The layout of the proofs"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs. |
@@ -109,16 +109,22 @@ an assignment that satisfies the circuit: `Inhabitant.accepts` of
 
 ### The IronwoodJoinSplit circuit
 
-`Orchard/Proofs/IronwoodRecovery.lean` proves soundness of the IronwoodJoinSplit
-circuit for `Orchard.Spec.JoinSplitStatement`, with no `sorry` and no axioms beyond
-those listed under "What is assumed":
+`Orchard/Proofs/IronwoodRecovery.lean` proves both directions for the
+IronwoodJoinSplit circuit and `Orchard.Spec.JoinSplitStatement`, with no `sorry` and
+no axioms beyond those listed under "What is assumed":
 
-> A primary and an auxiliary input that the circuit accepts satisfy the
+> The circuit accepts a primary and an auxiliary input exactly when they satisfy the
 > IronwoodJoinSplit statement.
 
-This is `Accepts.statement`. As for the Action circuits, `joinSplit_sound` is soundness
-from an assignment. The theorems are of the `Orchard.Spec.JoinSplitParams` whose
-generators are `generators`, with any hashes of the rehashed commitment tree.
+This is `accepts_iff`, from `Accepts.statement` (soundness) and `Accepts.of_statement`
+(completeness). As for the Action circuits, `joinSplit_sound` is soundness from an
+assignment, and `joinSplit_complete` proves the proposition `JoinSplitComplete`. The
+theorems are of the `Orchard.Spec.JoinSplitParams` whose generators are `generators`,
+with any hashes of the rehashed commitment tree. Completeness takes no hypothesis on
+the inputs: the statement already says that each commitment is not `⊥`, which is when no
+incomplete addition of its Sinsemilla hash meets an exceptional case, and no incomplete
+addition of a fixed-base multiplication of this circuit meets one
+(`Multiply.incomplete_operands` of the halo2 Lean library).
 
 `joinSplit_sound` states soundness without naming an auxiliary input: the witnesses of
 every assignment that satisfies the circuit, and of which the two relations below hold,
@@ -141,20 +147,26 @@ the binary circuit binds, and over nothing else:
 - `Membership`: the root cells of each input are the root of a path, from the leaf of
   the cells of its `cm_x` and `ρ`, in the rehashed commitment tree.
 
-Both are defined in `Orchard/Proofs/IronwoodRecovery/View.lean`. Soundness uses them as
-hypotheses on the assignment. That each input column holds the message that the
-statement names (the copies of the nibbles of a seed, the constant nibbles of a tag,
-and the nibbles that a gate packs into each word of an encoding), and that the leaf
-cells are copies of `cm_x` and `ρ`, is proved from the constraints of the circuit
-(`Orchard/Proofs/IronwoodRecovery/Hashes.lean`).
+Both are defined in `Orchard/Proofs/IronwoodRecovery/View.lean`. Soundness uses them
+as hypotheses on the assignment, and completeness proves them of the assignment of an
+honest prover. That the cells of each call hold the message that the statement names
+(the nibbles of a seed, the constant nibbles of a tag, and the nibbles that a gate packs
+into each word of an encoding) is proved from the constraints of the circuit
+(`Orchard/Proofs/IronwoodRecovery/Hashes.lean`). Over an assignment that satisfies the
+circuit, `Blake2bBindings` is then equivalent to the digests being the hashes of the
+messages that the statement names (`bindings_iff`,
+`Orchard/Proofs/IronwoodRecovery/Bindings.lean`).
+
+`Membership` is equivalent to the root that each input declares being the root of a
+path from the leaf of its `cm_x` and `ρ` (`membership_iff`,
+`Orchard/Proofs/IronwoodRecovery/View.lean`). The declared witnesses of an assignment
+hold at most one auxiliary input with given paths and positions
+(`View.Decodes.unique`, `Orchard/Proofs/Sound/IronwoodRecovery/Decode.lean`).
 
 ### What is not proved
 
 Nothing here decides whether a circuit accepts a pair of inputs that satisfies the
 Action statement and meets an exceptional case of Sinsemilla.
-
-Nothing here decides whether the IronwoodJoinSplit circuit accepts a pair of inputs
-that satisfies its statement.
 
 Nothing here is proved about the binary circuit of the Hinoki proof: that it
 constrains `Blake2bBindings` and `Membership` is taken from its description.

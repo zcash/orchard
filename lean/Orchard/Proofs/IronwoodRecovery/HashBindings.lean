@@ -9,7 +9,10 @@ public import Orchard.Proofs.IronwoodRecovery.View
 of the message that the statement names, over the declared values that the message is
 made of. The soundness proofs of the keys and of the notes take it as a hypothesis, and
 `hashBindings` of `Orchard/Proofs/IronwoodRecovery/Hashes.lean` proves it from the
-constraints of the hash regions and from what the binary circuit binds.
+constraints of the hash regions and from what the binary circuit binds. Completeness
+proves it of the cells of an honest prover, and `bindings_iff` of
+`Orchard/Proofs/IronwoodRecovery/Bindings.lean` gives from it what the binary circuit
+binds.
 
 The messages are declared values, but for the words of `ak` and `nk` that `H^rivk_int`
 hashes, which are cells of the reduction chip: `akWords` and `nkWords`.
