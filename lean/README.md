@@ -9,6 +9,8 @@ specification to the circuits this crate proves and verifies.
 | `Orchard/Spec/IronwoodJoinSplit.lean` | The IronwoodJoinSplit statement, as the [pqzcash page](https://github.com/zcash/pqzcash/blob/main/ragu-pcs/statement-ironwood-joinsplit.md) gives it. |
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
 | `Orchard/Circuit/IronwoodRecovery/Arithmetic.lean` | The transcription of the arithmetic circuit of the IronwoodJoinSplit proof, which recovers ZIP 2005 notes. Generated. |
+| `Orchard/Circuit/IronwoodRecovery/Binary.lean` | The transcription of the binary circuit of the IronwoodJoinSplit proof: the BLAKE3 path of each note and the BLAKE2b-512 hashes. Generated. |
+| `Orchard/Circuit/IronwoodRecovery.lean` | The IronwoodJoinSplit circuit: the arithmetic circuit and the binary circuit of its proof, together. Generated. |
 | `Orchard/Proofs/IronwoodRecovery.lean` | Soundness and completeness of the IronwoodJoinSplit circuit for the IronwoodJoinSplit statement. |
 | `Orchard/Proofs/IronwoodRecovery/` | What both directions share: the declared values of an assignment and the relations of the binary circuit (`View.lean`); the hashes that the statement names of them (`HashBindings.lean`); the wiring of the BLAKE2b regions (`Blake2b.lean`, and the generated `Blake2b/Regions.lean`); that, of an assignment that satisfies the circuit, the binary circuit binds the cells of the BLAKE2b calls exactly when the digests are those hashes (`Hashes.lean`, `Bindings.lean`); byte sequences from nibbles (`Nibbles.lean`); the bits of the encoding of a note (`NoteBits.lean`); the cells of the reduction and complete-curve chips by role (`Cells.lean`), and the regions of the complete-curve chip by number (the generated `CompleteCurveRegions.lean`); what the proofs need of the constants (`Constants.lean`); that the constants are those of the generators (`Generators.lean`); and the tables. |
 | `Orchard/Proofs/Sound/IronwoodRecovery/` | The soundness proof: each component read as a contract of the halo2 Lean library, then each namespace of the circuit. |
@@ -168,8 +170,9 @@ hold at most one auxiliary input with given paths and positions
 Nothing here decides whether a circuit accepts a pair of inputs that satisfies the
 Action statement and meets an exceptional case of Sinsemilla.
 
-Nothing here is proved about the binary circuit of the Hinoki proof: that it
-constrains `Blake2bBindings` and `Membership` is taken from its description.
+Nothing here is proved from the transcription of the binary circuit of the Hinoki
+proof: that it constrains `Blake2bBindings` and `Membership` is taken from its
+description.
 
 ## The layout of the proofs
 
@@ -355,6 +358,30 @@ gates state, and have no `Gates`.
   what the circuit renders to (see "Regenerating the transcriptions"). The theorems
   do not cover floor planning, or the transformations of the circuit that follow it,
   such as combining selectors.
+- The theorems about the IronwoodJoinSplit circuit are also about
+  `Orchard/Circuit/IronwoodRecovery/Binary.lean`, which
+  `halo2_proofs::dev::lean::binary` renders from the binary circuit of the Hinoki
+  proof. That the renderer states that circuit faithfully is not proved. The renderer
+  expands its templates again and compares each gate, derived form, word addition,
+  binding, and input with the circuit; CI checks that the committed module is what the
+  circuit renders to; and the test `annotated_binary_circuit_is_that_of_the_pinned_key`
+  of `src/circuit/recovery/proof.rs` checks that the circuit that is rendered, which is
+  built with the names of its parts, is the one that the pinned key of the proof is
+  compiled from: a key compiled from it has the pinned digest.
+- A binding of the binary circuit is stated as `Halo2.Binary.Binding`
+  (`Halo2/Proofs/BinaryPrelude.lean` of the halo2 Lean library): the cell holds the bits
+  as an integer below the modulus of the field. That the Hinoki proof system enforces
+  this of a binding of as many bits as the modulus has, as each of the two leaf cells
+  of a note is bound, is not proved: the documentation of `BinaryCircuitBuilder::bind`
+  requires it of the proof system.
+- `IronwoodJoinSplit` (`Orchard/Circuit/IronwoodRecovery.lean`) is the conjunction of the
+  arithmetic circuit and the binary circuit, the second over the cells of the first
+  that `Arithmetic.Circuit.binaryBound` reads. That a Hinoki proof attests that
+  conjunction is not proved. Nor is the map from the binary circuit to those cells: a
+  binding takes the column and the absolute row of its cell, which a floor planner
+  decides, and `Layout::from_circuit_annotated` of
+  `src/circuit/recovery/proof/layout.rs` gives the renderer the cell that
+  `CircuitLayout::from_circuit_with_cells` of `halo2_proofs` finds at each address.
 - `PrimaryInput.encoding` and `PrimaryInputNu6_3.encoding`
   (`Orchard/Spec/Action.lean`) are the order in which the theorems read the primary
   input from the instance column. That it is the order in which
@@ -462,29 +489,96 @@ break a proof in `Orchard/Proofs`, and the build reports where.
 
 ### The IronwoodJoinSplit circuit
 
-`Orchard/Circuit/IronwoodRecovery/Arithmetic.lean` is written by a second example,
-which needs the `recovery-circuit` feature and takes the same arguments:
+`Orchard/Circuit/IronwoodRecovery.lean` and its submodules
+`Orchard/Circuit/IronwoodRecovery/Arithmetic.lean` and
+`Orchard/Circuit/IronwoodRecovery/Binary.lean` are written by a second example, which
+needs the `recovery-circuit` feature and takes the same arguments:
 
 ```text
 cargo run --release --features recovery-circuit --example transcribe_recovery_circuit
 cargo run --release --features recovery-circuit --example transcribe_recovery_circuit -- --check
 ```
 
-The Hinoki proof has a binary circuit beside its arithmetic one, so the module is the
-submodule `Orchard.Circuit.IronwoodRecovery.Arithmetic`, and states the arithmetic
-circuit as the `Prop` `Arithmetic.Circuit`. It is the circuit that the Hinoki proof is
-made of, and a transcription states only what the gates, lookups, and equalities of that
-circuit constrain. Two parts of the statement are constrained by the binary circuit of
-the proof instead, and the module says nothing about them:
+The Hinoki proof has an arithmetic circuit and a binary circuit, and
+`Orchard.Circuit.IronwoodRecovery` states the two together, as the `Prop`
 
-- **The BLAKE2b compressions.** Each hash appears as the nibble cells of its hash
-  region and the digest cells of a region `BLAKE2b-512 digest`, which are named for the
-  hash, such as `prf_expand_ask`, with no relation between the nibbles and the words.
-- **Membership in the rehashed tree.** The limbs of each computed root are the cells of
-  a region `BLAKE3 recovery root`, with no relation between a root and the `cm_x` and
-  `ρ` of its leaf.
+```lean
+IronwoodJoinSplit (c : Arithmetic.Circuit.Cells F) (instances : Nat → Nat → F)
+    (slot derived : Nat → Bool)
+```
 
-A proof about this circuit has to take both relations as hypotheses.
+which is `Arithmetic.Circuit c instances ∧ Binary.Circuit slot derived
+(Arithmetic.Circuit.binaryBound c)`: the arithmetic circuit holds of the cells `c`, and
+the binary circuit holds of its bits and of the cells of the arithmetic circuit that it
+binds. Each is a submodule, in the namespace of its name.
+
+The arithmetic module states the arithmetic circuit as the `Prop` `Arithmetic.Circuit`.
+It is the circuit that the Hinoki proof is made of, and a transcription states only what
+the gates, lookups, and equalities of that circuit constrain. Two parts of the
+statement are constrained by the binary circuit of the proof instead, and the module
+says nothing about them:
+
+- **The BLAKE2b compressions.** Each hash appears as the nibbles that its region
+  assigns, and digest cells named for the hash, such as `prf_expand_ask`, in a region
+  `BLAKE2b-512 digest`, with no relation between the nibbles and the words.
+- **Membership in the rehashed tree.** The limbs of each computed root are cells of one
+  advice column, with no relation between the commitment and `rho` of a note and its
+  root.
+
+A proof about this circuit alone has to take both relations as hypotheses.
+
+The module names the cells that the binary circuit binds, by the names that the binary
+circuit gives them. `Arithmetic.Circuit.BinaryBound.«circuit» F` has a field for each
+membership and each hash, `«membership_old_1»` to `«prf_expand_rcm_new_2»`:
+
+- A membership holds the leaf fields `«cmx»` and `«rho»`, and `«root»`, the two limbs
+  of the computed root.
+- A hash holds `«preimage»`, a cell for each nibble, and `«digest»`, its eight words.
+
+`Arithmetic.Circuit.binaryBound c` reads them from the cells `c` of the circuit.
+
+#### The binary circuit
+
+`Orchard/Circuit/IronwoodRecovery/Binary.lean` states the binary circuit, in the
+namespace `Orchard.Circuit.IronwoodRecovery.Binary`, as the `Prop`
+`Circuit slot derived cells`: of the bit in each slot of the circuit, the bit of each
+derived form, and the cells `cells : Arithmetic.Circuit.BinaryBound.«circuit» F` that
+the arithmetic circuit shares with it. The module imports the first one for those
+structures. It is the circuit of the segments that the arithmetic circuit assigns, in
+the order of synthesis, which the key of the proof is compiled from.
+
+The circuit has over a million gates, so the module does not state it gate by gate.
+It states each operation of the circuit once, as a template over the words that the
+operation is given, and each use of an operation by the words that it is given there.
+`lean/README.md` of the halo2 repository gives the declarations of a template. The
+templates of this circuit are these, each `Segment.«<name>»` and each using the ones
+after it:
+
+| Template | What it is |
+| --- | --- |
+| `circuit` | The whole circuit: a segment for each hash and for the path of each input, in the order in which the arithmetic circuit assigns them, under the name that the circuit gives each where it calls it, from `prf_expand_ask` to `prf_expand_rcm_new_2`. |
+| `membership_old_1`, `membership_old_2` | The path of one note: the two leaf fields, each 255 input bits bound to a cell of the arithmetic circuit, a position bit and a sibling for each level as inputs, a `leaf` and 32 uses of `level`, with the 256 bits of the root bound to the two root limbs of the arithmetic circuit. |
+| `leaf` | The BLAKE3 block that hashes the two leaf fields. |
+| `level` | `order the children`, of the node, the position bit, and the sibling that it is given, and the BLAKE3 block that hashes the two children. |
+| `BLAKE3 derive-key block` | Seven uses of `BLAKE3 round` and `BLAKE3 chaining value`. |
+| `prf_expand_ask` and the other hashes | The preimage as input bits, each nibble bound to a cell, a `BLAKE2b-512` of one or two `BLAKE2b compression`, each twelve uses of `BLAKE2b round`, and each word of the digest bound to a cell. |
+| `BLAKE3 round`, `BLAKE2b round` | Eight uses of `mix`. |
+| `mix` | The quarter-round: two uses of `add three`, two of `add`, and four rotations. |
+| `add`, `add three` | A wrapping addition of two or three words, as a word addition that the arithmetic part of the proof checks, or as carry gates. |
+
+A name is numbered where its segments do not all state the same, as
+`Segment.«BLAKE3 derive-key block #5»`. The key of each level of the tree is folded into the
+first round of its block, so each level has a block, a first round, and first mixes of
+its own, and the other rounds are shared. The proof checks a budget of the additions
+of each word size as word additions, and each budget runs out part of the way through
+the circuit, so an addition before that point and one after it are different templates.
+
+A segment that binds cells holds them as `s.cells`, a value of the structure that the
+first module declares for it, and states its bindings of named cells, as
+`BindSlices modulus s.cells.«preimage» 4 s.«preimage»`: each cell of the preimage
+holds the next four bits. Neither
+module holds a column, a row, or the index of a region, so both are the same
+whichever floor planner places the regions.
 
 `orchard::circuit::transcribe_recovery_circuit(false)` transcribes the layout that
 constrains BLAKE2b in the circuit itself. It renders to about 196 MB of Lean, so no

@@ -18,7 +18,8 @@ and this project adheres to Rust's notion of
   statement.
 - `orchard::circuit::transcribe_recovery_circuit`, behind the `recovery-circuit`
   feature flag, which transcribes the IronwoodJoinSplit circuit for rendering
-  to Lean.
+  to Lean. The transcription holds the binary circuit of the proof, which
+  renders to a Lean module of its own.
 
 ## [0.17.0] - 2026-12-13
 

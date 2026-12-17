@@ -6,6 +6,8 @@ public import Orchard.Circuit.InsecurePreNu6_2
 public import Orchard.Circuit.FixedPostNu6_2
 public import Orchard.Circuit.PostNu6_3
 public import Orchard.Circuit.IronwoodRecovery.Arithmetic
+public import Orchard.Circuit.IronwoodRecovery.Binary
+public import Orchard.Circuit.IronwoodRecovery
 public import Orchard.Proofs.InsecurePreNu6_2
 public import Orchard.Proofs.FixedPostNu6_2
 public import Orchard.Proofs.PostNu6_3

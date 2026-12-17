@@ -2,7 +2,7 @@
 //! check against the committed files, and the errors.
 
 use std::{
-    env, fmt, fs, io,
+    env, error, fmt, fs, io,
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -17,7 +17,7 @@ use pasta_curves::pallas;
 const OUTPUT_DIRECTORY: &str = "lean/Orchard/Circuit";
 
 /// The Lean module that holds the transcriptions, and the prefix of their namespaces.
-const LEAN_MODULE: &str = "Orchard.Circuit";
+pub const LEAN_MODULE: &str = "Orchard.Circuit";
 
 /// Why the transcriptions could not be generated or checked.
 #[derive(Debug)]
@@ -32,10 +32,10 @@ pub enum Error {
         circuit: &'static str,
         source: plonk::Error,
     },
-    /// A circuit's layout does not determine its transcription.
+    /// A circuit cannot be transcribed, or its transcription cannot be rendered.
     Render {
         circuit: &'static str,
-        source: RenderError,
+        source: Box<dyn error::Error>,
     },
     /// A file could not be read or written.
     Io { path: PathBuf, source: io::Error },
@@ -87,9 +87,9 @@ pub fn module(
             source,
         })?
         .to_lean(&format!("{LEAN_MODULE}.{name}"), definition)
-        .map_err(|source| Error::Render {
+        .map_err(|source: RenderError| Error::Render {
             circuit: name,
-            source,
+            source: source.into(),
         })?;
     Ok((
         format!("{}.lean", name.replace('.', "/")),
@@ -138,9 +138,10 @@ fn write_or_check(
             Err(Error::Stale(stale))
         }
     } else {
-        fs::create_dir_all(&directory).map_err(io_error(&directory))?;
         for (name, contents) in &files {
             let path = directory.join(name);
+            let parent = path.parent().unwrap_or(&directory);
+            fs::create_dir_all(parent).map_err(io_error(parent))?;
             fs::write(&path, contents).map_err(io_error(&path))?;
             println!("wrote {}", path.display());
         }
