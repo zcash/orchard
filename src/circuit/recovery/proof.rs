@@ -165,6 +165,17 @@ impl RecoveryKey {
         HinokiProof::from_bytes(&self.key, bytes)
     }
 
+    /// Run the verifier on proof bytes and record what it did, or `None` if they do not decode.
+    #[cfg(all(test, feature = "recovery-fingerprint"))]
+    pub(super) fn capture_verifier(
+        &self,
+        instances: &[Vec<Fp>],
+        proof: &[u8],
+    ) -> Option<halo2_proofs::plonk::hinoki::fingerprint::VerifierCapture> {
+        let proof = self.decode_proof(instances, proof)?;
+        Some(self.key.capture_verifier(&instance_refs(instances), &proof))
+    }
+
     /// Export one accepting run of the verifier as a Lean fixture.
     #[cfg(all(test, feature = "recovery-fingerprint"))]
     pub(super) fn dump_lean_fixture_honest(

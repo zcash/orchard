@@ -13,8 +13,10 @@
 //!   regenerates byte for byte. Its fixture names the key by the digest that
 //!   `circuit_description_ironwood_recovery` pins.
 //! * Hinoki's verifier stops at the first check that fails. A rejected capture therefore ends
-//!   at that check, and each one here changes the stored proof in one place: the nonce of the
-//!   first proof of work, or the salt of the last opened row.
+//!   at that check and records the stage that it was in. Each one here changes one bit of the
+//!   stored proof: in the nonce of the first proof of work, in the salt of the last opened row,
+//!   or in BEEP's final message. The first two fail at a hash check, and the third at an
+//!   equation, after every hash check before it has passed.
 //!
 //! Set the `ORCHARD_LEAN_RECOVERY_*_OUT` variable of a driver to write its fixture. Without it
 //! the driver still runs the capture and its assertions.
@@ -29,6 +31,7 @@ use alloc::{string::String, vec::Vec};
 use std::fs;
 
 use ff::PrimeField;
+use halo2_proofs::plonk::hinoki::fingerprint::TranscriptEvent;
 
 use super::{proof::RecoveryKey, testing::join_split_fixture, Fp, FIELD_BYTES};
 
@@ -38,6 +41,18 @@ pub(super) const CIRCUIT_ID: &str = "IronwoodRecovery";
 /// The offset of the nonce of the first proof of work: it follows the root, the mixer seed and
 /// the binding values, which are 32 bytes each.
 const NONCE_OFFSET: usize = 96;
+
+/// The offset just past BEEP's final message in the stored proof. After the final message, the
+/// proof holds the last level's query nonce, its opened rows without the lane that the final
+/// message determines, their siblings and their salts.
+fn final_message_end(key: &RecoveryKey, instances: &[Vec<Fp>], proof: &[u8]) -> usize {
+    let capture = key
+        .capture_verifier(instances, proof)
+        .expect("the stored proof decodes");
+    let last = capture.openings.last().expect("a Merkle check");
+    let rows = last.positions.len();
+    proof.len() - 8 - rows * (last.width - 1) * 16 - last.siblings.len() * 32 - rows * 32
+}
 
 /// The pinned key with the public inputs and the proof of the stored test case.
 fn stored_case() -> (RecoveryKey, Vec<Vec<Fp>>, Vec<u8>) {
@@ -60,6 +75,14 @@ fn stored_case() -> (RecoveryKey, Vec<Vec<Fp>>, Vec<u8>) {
         .collect();
     assert_eq!(stored, instances, "pinned public inputs changed");
     (key, instances, proof.to_vec())
+}
+
+/// Check the stages that a fixture records. A rejected run stops in the last of them.
+fn assert_stages(fixture: &str, stages: &str) {
+    assert!(
+        fixture.contains(&format!("\n  stages := [{stages}]\n")),
+        "the run must go through the stages {stages}"
+    );
 }
 
 /// Write a fixture to the path that `variable` names, if it is set.
@@ -115,7 +138,55 @@ fn recovery_fingerprint_capture_rejected_work() {
         &instances,
         &proof,
     );
+    assert_stages(&fixture, ".publicInputs, .circuitWork");
     write_if_requested("ORCHARD_LEAN_RECOVERY_REJECTED_WORK_FIXTURE_OUT", &fixture);
+}
+
+/// The verifier rejects the stored proof with another last element of BEEP's final message, at
+/// an equation: BEEP checks that the inner product of its weights with the final message is its
+/// running claim, before any later hash check.
+///
+/// ```text
+/// ORCHARD_LEAN_RECOVERY_REJECTED_EQUATION_FIXTURE_OUT=Fixture.lean \
+///   cargo test --release --locked --lib --features recovery-fingerprint \
+///   circuit::recovery::fingerprint::recovery_fingerprint_capture_rejected_equation
+/// ```
+#[test]
+fn recovery_fingerprint_capture_rejected_equation() {
+    let (key, instances, mut proof) = stored_case();
+    let end = final_message_end(&key, &instances, &proof);
+    proof[end - 16] ^= 1;
+    // Every proof of work and every Merkle check that the run made passed.
+    let capture = key.capture_verifier(&instances, &proof).unwrap();
+    assert!(capture.openings.iter().all(|opening| opening.accepted));
+    assert!(capture
+        .transcripts
+        .iter()
+        .flat_map(|transcript| &transcript.events)
+        .all(|event| !matches!(
+            event,
+            TranscriptEvent::Work {
+                accepted: false,
+                ..
+            } | TranscriptEvent::CircuitWork {
+                accepted: false,
+                ..
+            }
+        )));
+    let fixture = key.dump_lean_fixture_rejected(
+        "PQZcash.Hinoki.Fixtures.Recovery.RejectedEquation",
+        &instances,
+        &proof,
+    );
+    assert_stages(
+        &fixture,
+        ".publicInputs, .circuitWork, .pallasReduction, .bitSumcheck, .fp64Reduction, \
+         .ringSwitch, .opening",
+    );
+    write_if_requested(
+        "ORCHARD_LEAN_RECOVERY_REJECTED_EQUATION_FIXTURE_OUT",
+        &fixture,
+    );
 }
 
 /// The verifier rejects the stored proof with another salt for the last opened row, at the
@@ -135,6 +206,11 @@ fn recovery_fingerprint_capture_rejected_opening() {
         "PQZcash.Hinoki.Fixtures.Recovery.RejectedOpening",
         &instances,
         &proof,
+    );
+    assert_stages(
+        &fixture,
+        ".publicInputs, .circuitWork, .pallasReduction, .bitSumcheck, .fp64Reduction, \
+         .ringSwitch, .opening",
     );
     write_if_requested(
         "ORCHARD_LEAN_RECOVERY_REJECTED_OPENING_FIXTURE_OUT",

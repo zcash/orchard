@@ -17,9 +17,9 @@ and this project adheres to Rust's notion of
   with Orchard should use the same Git URL and revision as `Cargo.toml`.
 - The `recovery-fingerprint` feature flag, enabling `recovery-circuit` and
   `halo2_proofs/unstable-hinoki-fingerprint`. It gates test-only capture
-  drivers that run the Hinoki verifier on the stored Recovery proof and export
-  the run as a Lean fixture. It does not change the Recovery circuit, its key
-  or proof acceptance.
+  drivers that run the Hinoki verifier on the stored Recovery proof, and on
+  that proof with one byte changed, and export each run as a Lean fixture.
+  It does not change the Recovery circuit, its key or proof acceptance.
 
 ## [0.17.0-pre.0] - 2026-12-08
 
