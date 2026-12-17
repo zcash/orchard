@@ -1,6 +1,6 @@
 name: Lean proofs
 
-# Checks that the files under `lean/Orchard/Circuit` are what the Action circuits
+# Checks that the files under `lean/Orchard/Circuit` are what the circuits
 # render to, that the modules generated from them are current, and that the proofs of
 # soundness and completeness hold of them.
 
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   transcriptions:
-    name: Verify the transcriptions of the Action circuits
+    name: Verify the transcriptions of the circuits
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,6 +23,8 @@ jobs:
       # Fails, naming the files, if a transcription is not what its circuit renders to.
       - name: Verify the transcriptions are current
         run: cargo run --locked --release --features circuit --example transcribe_action_circuit -- --check
+      - name: Verify the transcription of the IronwoodJoinSplit circuit is current
+        run: cargo run --locked --release --features recovery-circuit --example transcribe_recovery_circuit -- --check
 
   build:
     name: Build the Lean proofs

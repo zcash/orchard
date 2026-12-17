@@ -1,6 +1,7 @@
 lean/Orchard/Circuit/InsecurePreNu6_2.lean linguist-generated=true
 lean/Orchard/Circuit/FixedPostNu6_2.lean linguist-generated=true
 lean/Orchard/Circuit/PostNu6_3.lean linguist-generated=true
+lean/Orchard/Circuit/IronwoodRecovery.lean linguist-generated=true
 lean/Orchard/Proofs/FixedPostNu6_2/MerkleLevels.lean linguist-generated=true
 lean/Orchard/Proofs/Sound/FixedPostNu6_2/CommitIvkRows.lean linguist-generated=true
 lean/Orchard/Proofs/Sound/FixedPostNu6_2/NoteCommit/Rows.lean linguist-generated=true

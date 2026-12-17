@@ -7,6 +7,7 @@ specification to the circuits this crate proves and verifies.
 | --- | --- |
 | `Orchard/Spec/Action.lean` | The Action statement, as the protocol specification gives it. |
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
+| `Orchard/Circuit/IronwoodRecovery.lean` | The transcription of the IronwoodJoinSplit circuit, which recovers ZIP 2005 notes. Generated. No proof is about it yet. |
 | `Orchard/Proofs/<version>.lean` | Soundness and completeness of one circuit version for the Action statement: the soundness theorem, and the completeness theorem. |
 | `Orchard/Proofs/` | What the theorems are stated with, and what the soundness and completeness proofs share (see "The layout of the proofs"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs. |
@@ -347,15 +348,65 @@ Regenerate after any change to the circuit, or to the `halo2_proofs` and
 and replayed modules", and run `lake build`: a change to a region or a cell name can
 break a proof in `Orchard/Proofs`, and the build reports where.
 
+### The IronwoodJoinSplit circuit
+
+`Orchard/Circuit/IronwoodRecovery.lean` is written by a second example, which needs
+the `recovery-circuit` feature and takes the same arguments:
+
+```text
+cargo run --release --features recovery-circuit --example transcribe_recovery_circuit
+cargo run --release --features recovery-circuit --example transcribe_recovery_circuit -- --check
+```
+
+The module states the circuit as the `Prop` `IronwoodJoinSplit`. It is the circuit
+that the Hinoki proof is made of, and a transcription states only what the gates,
+lookups, and equalities of that circuit constrain. Two parts of the statement are
+constrained by the binary circuit of the proof instead, and the module says nothing
+about them:
+
+- **The BLAKE2b compressions.** Each hash appears as cells named
+  `binary BLAKE2b input nibble` and `binary BLAKE2b digest word`, with no relation
+  between the nibbles and the words.
+- **Membership in the rehashed tree.** The leaf fields and the limbs of each computed
+  root are cells of one advice column, with no relation between a leaf and its root.
+
+A proof about this circuit has to take both relations as hypotheses.
+
+`orchard::circuit::transcribe_recovery_circuit(false)` transcribes the layout that
+constrains BLAKE2b in the circuit itself. It renders to about 196 MB of Lean, so no
+example writes it.
+
+#### The declared values
+
+The circuit declares the values of the IronwoodJoinSplit statement, which the
+module gives as
+`IronwoodJoinSplit.witness`, `IronwoodJoinSplit.intermediate`, and
+`IronwoodJoinSplit.publicInputs`. A value has the name the Action circuit gives it
+where the two statements share it. A value that the statement has for each input or
+output ends in `_1` or `_2`, as the statement counts.
+
+| Structure | Values |
+| --- | --- |
+| `Witness` | The auxiliary input, but for `path` and `pos`, which only the binary circuit has: `sk`, and for each note `rseed_old`, `internal`, `g_d_old`, `rho_old`, `v_old`, `rseed_new`, `g_d_new`, `pk_d_new`, and `v_new`. |
+| `Intermediate` | What the statement derives: `ask`, `ak_P`, `nk`, `rivk_ext`, `rivk_int`, `ivk_ext`, `ivk_int`, and for each note `ivk`, `pk_d_old`, `psi_old`, `rcm_old`, `cm_old`, `root`, `rho_new`, `psi_new`, `rcm_new`, and `cm_new`. |
+| `Intermediate` | What leaves a region that hashes with BLAKE2b: each hash, as `prf_expand_<value>`, and the encoding of each note, as `noterepr_old` and `noterepr_new`. |
+| `PublicInputs` | `anchor_low`, `anchor_high`, `nf_old`, `cmx`, `sighash_low`, `sighash_high`, and `v_net`. |
+
+The two layouts declare the same values, with the same names and types. They differ
+in the cells of the regions that hash, and in the numbers of the columns. So state
+what a hash region establishes over the declared values, once for each layout: as a
+hypothesis for the layout that this module transcribes, and as a theorem for the
+other. A proof that reads such a region only through that statement holds of both.
+
 ### The halo2 version
 
-The example needs the `halo2_proofs::dev::lean` module and the declaration methods
-that `src/circuit.rs` calls, which are not in a published `halo2_proofs` or
-`halo2_gadgets`. `[patch.crates-io]` in the crate's `Cargo.toml` therefore takes
-`halo2_proofs`, `halo2_gadgets`, and `halo2_poseidon` from a revision of the halo2
-repository.
+The examples need the `halo2_proofs::dev::lean` module and the declaration methods
+that `src/circuit.rs` calls, and the IronwoodJoinSplit circuit needs the Hinoki
+backend. No published `halo2_proofs` and `halo2_gadgets` has both, so the crate's
+`Cargo.toml` takes `halo2_proofs`, `halo2_gadgets`, and `halo2_poseidon` from a
+revision of the halo2 repository, on a branch that merges the two.
 
-To move to another revision, change `rev` in the three entries of the patch and in
+To move to another revision, change `rev` in the four entries of `Cargo.toml` and in
 the `Halo2` requirement of `lean/lakefile.toml` to the same value, then run:
 
 ```text
