@@ -1,5 +1,6 @@
 module
 
+public import Orchard.Proofs.Complete.IronwoodRecovery
 public import Halo2.Proofs.Axioms
 public import Orchard.Proofs.IronwoodRecovery.Generators
 public import Orchard.Proofs.Sound.IronwoodRecovery.Balance
@@ -14,6 +15,10 @@ public import Orchard.Proofs.Sound.IronwoodRecovery.Statement
   input that satisfies `Orchard.Spec.JoinSplitStatement` with any primary input that its
   public inputs encode.
 - `Accepts.statement`: the inputs that the circuit accepts satisfy the statement.
+- `Accepts.of_statement`, completeness: the circuit accepts the inputs that satisfy the
+  statement.
+- `accepts_iff`: the circuit accepts a primary and an auxiliary input exactly when they
+  satisfy the statement.
 
 The transcription does not state what the binary circuit of the Hinoki proof constrains,
 so the theorems take it over the cells that the binary circuit binds: `Blake2bBindings`,
@@ -246,9 +251,25 @@ theorem Accepts.statement {params : JoinSplitParams}
   obtain ⟨c, instances, hc, enc, dec, bindings, member⟩ := h
   exact statement_of_decodes (constants gens) q_nsmul hc enc dec bindings member
 
+/-- **Completeness of the IronwoodJoinSplit circuit.** The circuit accepts a primary and
+an auxiliary input that satisfy the IronwoodJoinSplit statement. -/
+theorem Accepts.of_statement {params : JoinSplitParams}
+    (gens : params.toParams = Orchard.Proofs.generators) {pub : JoinSplitPrimaryInput}
+    {aux : JoinSplitAuxiliaryInput} (h : JoinSplitStatement params pub aux) :
+    Accepts params pub aux :=
+  complete (constants gens) q_nsmul h
+
+/-- The circuit accepts exactly the inputs that satisfy the IronwoodJoinSplit
+statement. -/
+theorem accepts_iff {params : JoinSplitParams}
+    (gens : params.toParams = Orchard.Proofs.generators) {pub : JoinSplitPrimaryInput}
+    {aux : JoinSplitAuxiliaryInput} :
+    Accepts params pub aux ↔ JoinSplitStatement params pub aux :=
+  ⟨Accepts.statement gens, Accepts.of_statement gens⟩
+
 /-! ## The axioms the theorems depend on -/
 
 open Halo2.Proofs in
-assert_axioms joinSplit_sound Accepts.statement
+assert_axioms joinSplit_sound Accepts.statement Accepts.of_statement accepts_iff
 
 end Orchard.Circuit.IronwoodRecovery
