@@ -14,9 +14,10 @@ exits with status 1 if any of them fails, after running them all:
 - `merkle_gen.py`, `sinsemilla_gen.py`, `merkle_complete_gen.py`,
   `commit_ivk_region_gen.py`, and `notecommit_complete_gen.py`, for each circuit: the
   generated modules are what the transcription of that circuit renders to;
-- `reduction_gen.py` and `complete_curve_gen.py`, for `IronwoodRecovery`: the regions
-  of the reduction chip and of the complete-curve chip, and the window tables of the
-  latter, are what the transcription of that circuit renders to; and
+- `reduction_gen.py`, `blake2b_gen.py`, and `complete_curve_gen.py`, for
+  `IronwoodRecovery`: the regions of the reduction chip, the wiring of the BLAKE2b
+  regions, and the regions, the window tables, and the certificates of the
+  complete-curve chip are what the transcription of that circuit renders to; and
 - the table scripts: the window tables under `Orchard/Proofs/Gadgets/MulFixed/` are what
   the transcriptions fix; and
 - `generators_gen.py`: the certificates and the coordinates under
@@ -52,6 +53,7 @@ def commands():
         yield ["commit_ivk_gen_table.py", circuit, "--check"]
         yield ["notecommit_gen_table.py", circuit, "--check"]
     yield ["reduction_gen.py", "--check", "IronwoodRecovery"]
+    yield ["blake2b_gen.py", "--check", "IronwoodRecovery"]
     yield ["complete_curve_gen.py", "--check", "IronwoodRecovery"]
     yield ["mulfixed_gen_table.py", "--check", "spend-auth", "spendAuthGTable",
            "the spend authorization base `𝒢^Orchard`", TABLES + "SpendAuthG.lean"]

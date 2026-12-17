@@ -9,6 +9,7 @@ public import Orchard.Circuit.IronwoodRecovery
 public import Orchard.Proofs.InsecurePreNu6_2
 public import Orchard.Proofs.FixedPostNu6_2
 public import Orchard.Proofs.PostNu6_3
+public import Orchard.Proofs.IronwoodRecovery
 public import Orchard.Proofs.Sound.IronwoodRecovery.Mul
 public import Orchard.Proofs.Sound.IronwoodRecovery.Poseidon
 public import Orchard.Proofs.Sound.IronwoodRecovery.Mux

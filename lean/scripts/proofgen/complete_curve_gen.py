@@ -7,12 +7,16 @@ Usage, from any directory:
     python3 lean/scripts/proofgen/complete_curve_gen.py [--check] [<Circuit>]
 
 where `<Circuit>` is `IronwoodRecovery` (the default). It reads
-`Orchard/Circuit/<Circuit>.lean` and writes four modules:
+`Orchard/Circuit/<Circuit>.lean` and writes five modules:
 
 - `Orchard/Proofs/<Circuit>/WindowTables.lean`: for every component
   `ecc.complete_curve.multiply`, `table`, the numbers that its window regions fix, one
   row of 32 for each window: for each mask of the four scalar bits in turn, the
   coefficient of the `x`-coordinate and then that of the `y`-coordinate.
+- `Orchard/Proofs/<Circuit>/WindowCerts.lean`: for every such component, `cert`, the
+  certificate of its table (`Halo2.Gadgets.Ecc.CompleteCurve.Multiply.Cert`), and
+  `windowTable`, that the table is the window table of its fixed base, which the Lean
+  kernel evaluates from the certificate.
 - `Orchard/Proofs/Sound/<Circuit>/CompleteCurve/Regions.lean`, which imports the
   hand-written `Orchard/Proofs/Sound/<Circuit>/CompleteCurve.lean`: for every shape of a
   window region, `region`, that it is a window of its table; and for every component,
@@ -37,16 +41,16 @@ The modules are generated because they spell what only the transcription knows: 
 numbers that each window region fixes, and the names of the regions of each call and of
 the copies between them.
 
-Each table is a window table of one of the fixed bases of `src/constants/fixed_bases`,
-which the script finds by computation and names in the documentation of the table. The
-initial point of each hash is one of the constants of `src/constants/sinsemilla.rs`,
-which the script finds and names in the same way.
+Each table is certified for one of the fixed bases of `src/constants/fixed_bases`: the
+one whose generator is the difference of the first two entries of the first window. The
+script does not decide whether the table is the window table of that base: a module of
+certificates for a table that is not does not build. Where the initial point of a hash
+is one of the constants of `src/constants/sinsemilla.rs`, the documentation of its
+contract names the constant.
 
 With `--check`, nothing is written: the exit code is 1 if a file is not what the
-transcription renders to. It then also checks by computation every entry of every table
-against the multiples of its base (what `Multiply.WindowTable 63` of the halo2 Lean
-library states), and prints one line for each table and for each initial point. The exit code is 2 if the
-transcription is not of the form that this script expects.
+transcription renders to. The exit code is 2 if the transcription is not of the form
+that this script expects.
 """
 import argparse
 import os
@@ -54,6 +58,7 @@ import re
 import sys
 
 sys.dont_write_bytecode = True  # Leave no `__pycache__` next to the scripts.
+from cert import multiply_cert, render_multiply_cert  # noqa: E402
 from reduction_gen import LEAN, Transcription, TranscriptionError, expect, wrap  # noqa: E402
 
 COMPONENT = "ecc.complete_curve.multiply"
@@ -66,7 +71,6 @@ MASKS = 16
 BIT_COLUMN, COEFFICIENT_COLUMN, POINT_COLUMNS = 5, 13, (1, 2)
 
 P = 0x40000000000000000000000000000000224698fc094cf91b992d30ed00000001
-ORDER = 0x40000000000000000000000000000000224698fc0994a8dd8c46eb2100000001
 # The fixed bases, by the file of `src/constants/fixed_bases` that holds each, with the
 # name of each in the documentation.
 BASES = {
@@ -97,17 +101,6 @@ def add(a, b):
 
 def negate(a):
     return None if a is None else (a[0], -a[1] % P)
-
-
-def multiple(k, a):
-    k %= ORDER
-    out = None
-    while k:
-        if k & 1:
-            out = add(out, a)
-        a = add(a, a)
-        k >>= 1
-    return out
 
 
 def byte_pairs(path, pattern):
@@ -158,23 +151,6 @@ def base_of(table, points):
     found = [name for name, point in points.items() if point == generator]
     expect(len(found) == 1, "a window table is of no fixed base")
     return found[0]
-
-
-def check_table(table, generator):
-    """Whether every entry of a table is the multiple of the generator that
-    `Multiply.WindowTable 63` states."""
-    offset = sum(2 * 16 ** j for j in range(WINDOWS - 1))
-    power = generator
-    for window, row in enumerate(table):
-        last = window == WINDOWS - 1
-        point = multiple(-offset, generator) if last else add(power, power)
-        for digit in range(MASKS):
-            if entry(row, digit) != point:
-                return False
-            point = add(point, power)
-        for _ in range(4):
-            power = add(power, power)
-    return True
 
 
 def number(name):
@@ -291,6 +267,32 @@ is a definition of its own, `table.row<w>`.
 @[expose] public section
 
 namespace Orchard.Circuit.{circuit}
+
+"""
+
+CERTS = """module
+
+public import Halo2.Gadgets.Ecc.CompleteCurve.Cert
+public import Orchard.Proofs.Generators
+public import Orchard.Proofs.{circuit}.WindowTables
+
+/-!
+# The certificates of the window tables of the `{circuit}` circuit
+
+Generated by `scripts/proofgen/complete_curve_gen.py` from the transcription. Do not
+edit it: run the script.
+
+For every component `ecc.complete_curve.multiply`, `cert` is what
+`Halo2.Gadgets.Ecc.CompleteCurve.Multiply.Cert.check` needs to decide that `table` is
+the window table of its fixed base, given by the coordinates that
+`Orchard/Proofs/Generators` has for it. The kernel evaluates the check, and
+`windowTable` is what it proves, of the point of `Orchard.Proofs.generators`.
+-/
+
+@[expose] public section
+
+namespace Orchard.Circuit.{circuit}
+open Halo2.Gadgets.Ecc.CompleteCurve
 
 """
 
@@ -508,16 +510,14 @@ def read_hash(t, component):
 
 
 def render_sinsemilla(t, path, multiplies):
-    """The module of the Sinsemilla instructions, and the initial point of each hash
-    with the name of its constant. `multiplies` is the number of scalar bits of each
-    component of `multiply`."""
-    out, hashes, blinds, checked = [], {}, {}, []
+    """The module of the Sinsemilla instructions. `multiplies` is the number of scalar
+    bits of each component of `multiply`."""
+    out, hashes, blinds = [], {}, {}
     constants = initial_points()
     for component in components_of(t, HASH):
         q_shape, point, add_shape, count, bits, padding = read_hash(t, component)
         named = [found for found, value in constants.items() if value == point]
         expect(len(named) <= 1, "two constants are the initial point of %s" % component)
-        checked.append((component, named[0] if named else None))
         name = "Component.%s" % component
         hashes[component] = (bits, add_shape, count, point, q_shape, padding)
         q_cells = "(Cell.%s.«x» n.«Sinsemilla Q», Cell.%s.«y» n.«Sinsemilla Q»)" % (
@@ -697,7 +697,7 @@ def render_sinsemilla(t, path, multiplies):
         out.append("    h.«%s / blind Sinsemilla commitment / y»] at hb" % BLIND)
         out.append("  exact SinsemillaCommit.sound hh hb")
         out.append("")
-    return "\n".join(piece for line in out for piece in wrap(line)), checked, hashes, blinds
+    return "\n".join(piece for line in out for piece in wrap(line)), hashes, blinds
 
 
 COMPLETE = """module
@@ -1100,14 +1100,13 @@ def render_complete(t, path, tables, hashes, blinds):
 
 
 def render(circuit):
-    """The four modules, each table with the name of its base, and each initial point
-    with the name of its constant."""
+    """The five modules."""
     path = os.path.join(LEAN, "Orchard", "Circuit", circuit + ".lean")
     t = Transcription(path)
     found = components(t)
     expect(found, "the circuit has no fixed-base multiplication of the complete-curve chip")
     points = bases()
-    tables, regions, checked, multiplies, padded = [], [], [], {}, {}
+    tables, certs, regions, multiplies, padded = [], [], [], {}, {}
     for component in found:
         shapes = read_component(t, component)
         rows, padding = [], {}
@@ -1122,8 +1121,27 @@ def render(circuit):
         multiplies[component] = bits
         padded[component] = (bits, bool(padding))
         base = base_of(rows, points)
-        checked.append((component, base, rows, points[base]))
         name = "Component.%s" % component
+        generator = re.sub(r"_(\w)", lambda found: found.group(1).upper(), base)
+        certs.append("set_option maxRecDepth 100000 in")
+        certs.append("/-- The certificate of the window table of `%s`. -/" % name)
+        certs.append("def %s.cert : Multiply.Cert :=" % name)
+        certs.append(render_multiply_cert(multiply_cert(WINDOWS - 1, points[base])) + "\n")
+        certs.append("set_option maxRecDepth 1000000 in")
+        certs.extend(wrap("/-- The certificate passes for the table of `%s`, with the "
+                          "coordinates of %s. -/" % (name, BASES[base])))
+        certs.append("theorem %s.cert_check :" % name)
+        certs.append("    Multiply.Cert.check Orchard.Proofs.Generators.%sCert.base" % generator)
+        certs.append("      %s.cert %d" % (name, WINDOWS - 1))
+        certs.append("      %s.table = true := by" % name)
+        certs.append("  decide +kernel\n")
+        certs.extend(wrap("/-- The table of `%s` is the window table of %s. -/"
+                          % (name, BASES[base])))
+        certs.append("theorem %s.windowTable :" % name)
+        certs.append("    Multiply.WindowTable %d Orchard.Proofs.generators.%s"
+                     % (WINDOWS - 1, generator))
+        certs.append("      (Multiply.Cert.coeff %s.table) :=" % name)
+        certs.append("  Multiply.Cert.windowTable %s.cert_check\n" % name)
         for window, row in enumerate(rows):
             tables.append("/-- Row %d of the window table of `%s`. -/" % (window, name))
             tables.append("def %s.table.row%d : List ℕ :=" % (name, window))
@@ -1205,16 +1223,17 @@ def render(circuit):
                 regions.append("  · exact h.«%s #%d».%s" % (WINDOW, window, cell))
         regions.append("")
     wrapped = "\n".join(piece for line in regions for piece in wrap(line))
-    sinsemilla, initial, hashes, blinds = render_sinsemilla(t, path, multiplies)
+    sinsemilla, hashes, blinds = render_sinsemilla(t, path, multiplies)
     complete = render_complete(t, path, padded, hashes, blinds)
     return (TABLES.format(circuit=circuit) + "\n".join(tables)
+            + "\nend Orchard.Circuit.%s\n" % circuit,
+            CERTS.format(circuit=circuit) + "\n".join(certs)
             + "\nend Orchard.Circuit.%s\n" % circuit,
             REGIONS.format(circuit=circuit) + wrapped + "\nend Orchard.Circuit.%s\n" % circuit,
             SINSEMILLA.format(circuit=circuit) + sinsemilla
             + "\nend Orchard.Circuit.%s\n" % circuit,
             COMPLETE.format(circuit=circuit) + complete
-            + "\nend Orchard.Circuit.%s\n" % circuit,
-            checked, initial)
+            + "\nend Orchard.Circuit.%s\n" % circuit)
 
 
 def main():
@@ -1223,12 +1242,13 @@ def main():
     parser.add_argument("circuit", nargs="?", default="IronwoodRecovery")
     args = parser.parse_args()
     try:
-        tables, regions, sinsemilla, complete, checked, initial = render(args.circuit)
+        tables, certs, regions, sinsemilla, complete = render(args.circuit)
     except TranscriptionError as error:
         print("complete_curve_gen.py: %s" % error, file=sys.stderr)
         sys.exit(2)
     outputs = (
         (os.path.join(LEAN, "Orchard", "Proofs", args.circuit, "WindowTables.lean"), tables),
+        (os.path.join(LEAN, "Orchard", "Proofs", args.circuit, "WindowCerts.lean"), certs),
         (os.path.join(LEAN, "Orchard", "Proofs", "Sound", args.circuit, "CompleteCurve",
                       "Regions.lean"), regions),
         (os.path.join(LEAN, "Orchard", "Proofs", "Sound", args.circuit, "CompleteCurve",
@@ -1246,18 +1266,6 @@ def main():
             if not same:
                 print("%s is not what the transcription renders to" % path, file=sys.stderr)
                 sys.exit(1)
-        for component, base, rows, generator in checked:
-            if not check_table(rows, generator):
-                print("the table of Component.%s is not a window table of %s"
-                      % (component, base), file=sys.stderr)
-                sys.exit(1)
-            print("Component.%s: window table of %s ok" % (component, base))
-        for component, constant in initial:
-            if constant is None:
-                print("the initial point of Component.%s is no constant of "
-                      "src/constants/sinsemilla.rs" % component, file=sys.stderr)
-                sys.exit(1)
-            print("Component.%s: initial point %s ok" % (component, constant))
         return
     for path, text in outputs:
         os.makedirs(os.path.dirname(path), exist_ok=True)

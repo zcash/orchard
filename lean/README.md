@@ -9,7 +9,9 @@ specification to the circuits this crate proves and verifies.
 | `Orchard/Spec/IronwoodJoinSplit.lean` | The IronwoodJoinSplit statement, as the [pqzcash page](https://github.com/zcash/pqzcash/blob/main/ragu-pcs/statement-ironwood-joinsplit.md) gives it. |
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
 | `Orchard/Circuit/IronwoodRecovery.lean` | The transcription of the IronwoodJoinSplit circuit, which recovers ZIP 2005 notes. Generated. |
-| `Orchard/Proofs/IronwoodRecovery/`, `Orchard/Proofs/Sound/IronwoodRecovery/` | The components of the IronwoodJoinSplit circuit that are read as contracts of the halo2 Lean library so far: complete addition, variable-base multiplication, the Poseidon hash, the multiplexer, the lookup range check, the reduction chip, and the fixed-base multiplication, Sinsemilla hash, and Sinsemilla commitment of the complete-curve chip. No theorem about the circuit as a whole is proved yet. |
+| `Orchard/Proofs/IronwoodRecovery.lean` | Soundness of the IronwoodJoinSplit circuit for the IronwoodJoinSplit statement. |
+| `Orchard/Proofs/IronwoodRecovery/` | What both directions share: the declared values of an assignment and the relations of the binary circuit (`View.lean`), what the proofs need of the constants (`Constants.lean`), that the constants are those of the generators (`Generators.lean`), and the tables. |
+| `Orchard/Proofs/Sound/IronwoodRecovery/` | The soundness proof: each component read as a contract of the halo2 Lean library, then each namespace of the circuit. |
 | `Orchard/Proofs/Complete/IronwoodRecovery/` | The components of the IronwoodJoinSplit circuit that are proved satisfiable so far: `reduce`, `require_base_words`, and `base_words` of the reduction chip, and `multiply`, `sinsemilla_hash`, `blind`, and `sinsemilla_commit` of the complete-curve chip, each with cells that hold its honest input and output. |
 | `Orchard/Proofs/<version>.lean` | Soundness and completeness of one circuit version for the Action statement: the soundness theorem, and the completeness theorem. |
 | `Orchard/Proofs/` | What the theorems are stated with, and what the soundness and completeness proofs share (see "The layout of the proofs"). |
@@ -96,10 +98,56 @@ besides. `Orchard/Proofs/Complete/HonestPath.lean` shows that the Merkle path th
 honest prover computes meets the Merkle path condition of `NoExceptionalCase` when
 every one of its hashes is a point.
 
+### The IronwoodJoinSplit circuit
+
+`Orchard/Proofs/IronwoodRecovery.lean` proves soundness of the IronwoodJoinSplit
+circuit for `Orchard.Spec.JoinSplitStatement`, with no `sorry` and no axioms beyond
+those listed under "What is assumed":
+
+> A primary and an auxiliary input that the circuit accepts satisfy the
+> IronwoodJoinSplit statement.
+
+This is `Accepts.statement`. The theorems are of the `Orchard.Spec.JoinSplitParams`
+whose generators are `generators`, with any hashes of the rehashed commitment tree.
+
+`joinSplit_sound` states soundness without naming an auxiliary input: the witnesses of
+every assignment that satisfies the circuit, and of which the two relations below hold,
+hold an auxiliary input that satisfies the statement with any primary input that the
+public input cells encode. The auxiliary input is built from the cells
+(`Orchard/Proofs/Sound/IronwoodRecovery/Decode.lean`): constraints of the circuit make
+each seed a byte sequence, each scope a bit, each `g_d` a point other than the
+identity, each `pk_d^new` a point, and each value a 64-bit word. The paths and the
+positions are those of the second relation, because the circuit holds neither.
+
+`Accepts params pub aux` says that some assignment satisfies the transcribed circuit,
+that its public input cells encode `pub` and its declared witnesses hold `aux`, and
+that two relations hold of its cells. The transcription states neither, because the
+binary circuit of the Hinoki proof constrains them. Each is stated over the cells that
+the binary circuit binds, and over nothing else:
+
+- `Blake2bBindings`: for each BLAKE2b-512 call, the cells of its input column are
+  nibbles, the cells of its output column are 64-bit words, and the words are the hash
+  of the nibbles.
+- `Membership`: the root cells of each input are the root of a path, from the leaf of
+  the two cells of the leaf region, in the rehashed commitment tree.
+
+Both are defined in `Orchard/Proofs/IronwoodRecovery/View.lean`. Soundness uses them as
+hypotheses on the assignment. That each input column holds the message that the
+statement names (the copies of the nibbles of a seed, the constant nibbles of a tag,
+and the nibbles that a gate packs into each word of an encoding), and that the leaf
+cells are copies of `cm_x` and `ρ`, is proved from the constraints of the circuit
+(`Orchard/Proofs/Sound/IronwoodRecovery/Hashes.lean`).
+
 ### What is not proved
 
 Nothing here decides whether a circuit accepts a pair of inputs that satisfies the
 Action statement and meets an exceptional case of Sinsemilla.
+
+Nothing here decides whether the IronwoodJoinSplit circuit accepts a pair of inputs
+that satisfies its statement.
+
+Nothing here is proved about the binary circuit of the Hinoki proof: that it
+constrains `Blake2bBindings` and `Membership` is taken from its description.
 
 ## The layout of the proofs
 
@@ -277,14 +325,17 @@ gates state, and have no `Gates`.
   of the circuit has for the Sinsemilla generators. That these are the group hashes
   that the specification defines its generators as is not proved: hashing to the
   curve is not defined here. That the numbers each circuit fixes are derived from
-  them is proved (`constants` of `Orchard/Proofs/<version>/Generators.lean`).
+  them is proved (`constants` of `Orchard/Proofs/<version>/Generators.lean`, and of
+  `Orchard/Proofs/IronwoodRecovery/Generators.lean` for the IronwoodJoinSplit
+  circuit, which fixes window tables of its own).
 - The theorems depend on one axiom beyond Lean's three: the one that
   `native_decide` adds for `CompElliptic.Curves.Pasta.Pallas.q_nsmul_Gpt`, the fact
   that `q` annihilates the point `(-1, 2)`, which compiled code evaluates and the
   kernel does not. CompElliptic derives the order of the Pallas group from it, and
   the proofs use that order (`Halo2.Gadgets.Pasta.q_nsmul`). `assert_axioms`, at
-  the end of each `Orchard/Proofs/<version>.lean`, fails the build if a theorem
-  depends on any other axiom.
+  the end of each `Orchard/Proofs/<version>.lean` and of
+  `Orchard/Proofs/IronwoodRecovery.lean`, fails the build if a theorem depends on
+  any other axiom.
 
 ## The halo2 Lean library
 
@@ -487,15 +538,21 @@ python3 scripts/proofgen/commit_ivk_region_gen.py <version>
 python3 scripts/proofgen/notecommit_complete_gen.py <version>
 ```
 
-The IronwoodJoinSplit circuit has five generated modules. Four read regions and
-components of the transcription as contracts of the halo2 Lean library, and the last
-proves components satisfiable:
+The IronwoodJoinSplit circuit has seven generated modules. Five read regions and
+components of the transcription as contracts of the halo2 Lean library, one certifies
+the window tables, and the last proves components satisfiable:
 
 - `Orchard/Proofs/Sound/IronwoodRecovery/Reduction/Regions.lean`: the regions, the
   namespaces, and the components of the reduction chip.
+- `Orchard/Proofs/Sound/IronwoodRecovery/Blake2b/Regions.lean`: for every region that
+  hashes with BLAKE2b, the cell that each cell of the input column of a call is a copy
+  of or the constant that it is, and the word that each run of the packing gate packs.
 - `Orchard/Proofs/IronwoodRecovery/WindowTables.lean`: the window table of every
   fixed-base multiplication of the complete-curve chip, as the numbers that its window
   regions fix.
+- `Orchard/Proofs/IronwoodRecovery/WindowCerts.lean`: for each of those tables, the
+  certificate from which the Lean kernel evaluates that it is the window table of its
+  fixed base.
 - `Orchard/Proofs/Sound/IronwoodRecovery/CompleteCurve/Regions.lean`: every
   fixed-base multiplication of the complete-curve chip.
 - `Orchard/Proofs/Sound/IronwoodRecovery/CompleteCurve/SinsemillaRegions.lean`: every
@@ -508,6 +565,7 @@ After regenerating that transcription:
 
 ```text
 python3 scripts/proofgen/reduction_gen.py
+python3 scripts/proofgen/blake2b_gen.py
 python3 scripts/proofgen/complete_curve_gen.py
 ```
 
@@ -545,7 +603,8 @@ take a `<version>` are for the Action circuit.
 | `scripts/proofgen/commit_ivk_region_gen.py <version>` | `Ivk/CommitHashRegion.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` region of `Commit^ivk`, with its shape. | `commit_ivk_region_gen.py --check <version>` |
 | `scripts/proofgen/notecommit_complete_gen.py <version>` | `NoteCommit/HashRegion.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` regions of the two note commitments, each with its shape. | `notecommit_complete_gen.py --check <version>` |
 | `scripts/proofgen/reduction_gen.py` | `Reduction/Regions.lean` of `Orchard/Proofs/Sound/IronwoodRecovery/`: for the reduction chip of the IronwoodJoinSplit circuit, the bound of every range-checked word, the rows of every integer equality, and the contract of every call of `reduce`, `require_base_words`, and `base_words`. | `reduction_gen.py --check`, which also checks the modulus of each `reduce`, and that each integer equality multiplies and adds the limbs that the instruction lays out. |
-| `scripts/proofgen/complete_curve_gen.py` | `Orchard/Proofs/IronwoodRecovery/WindowTables.lean`, `CompleteCurve/Regions.lean` and `CompleteCurve/SinsemillaRegions.lean` of `Orchard/Proofs/Sound/IronwoodRecovery/`, and `CompleteCurve/Regions.lean` of `Orchard/Proofs/Complete/IronwoodRecovery/`: for the complete-curve chip of the IronwoodJoinSplit circuit, the window table, the contract, and the converse of every call of `multiply`, and the contract and the converse of every call of `sinsemilla_hash`, `blind`, and `sinsemilla_commit`. | `complete_curve_gen.py --check`, which also checks every entry of each window table against the multiples of its fixed base in `src/constants/fixed_bases`, and the initial point of each hash against the constants of `src/constants/sinsemilla.rs`. |
+| `scripts/proofgen/blake2b_gen.py` | `Blake2b/Regions.lean` of `Orchard/Proofs/Sound/IronwoodRecovery/`: for the BLAKE2b regions of the IronwoodJoinSplit circuit, the copy or the constant in each cell of the input column of a call, and the packing of each word. | `blake2b_gen.py --check`. The script exits with status 2, and writes nothing, if a region does not copy a cell that the proof says it copies or lacks a row of the packing gate. |
+| `scripts/proofgen/complete_curve_gen.py` | `WindowTables.lean` and `WindowCerts.lean` of `Orchard/Proofs/IronwoodRecovery/`, `CompleteCurve/Regions.lean` and `CompleteCurve/SinsemillaRegions.lean` of `Orchard/Proofs/Sound/IronwoodRecovery/`, and `CompleteCurve/Regions.lean` of `Orchard/Proofs/Complete/IronwoodRecovery/`: for the complete-curve chip of the IronwoodJoinSplit circuit, the window table and its certificate, the contract, and the converse of every call of `multiply`, and the contract and the converse of every call of `sinsemilla_hash`, `blind`, and `sinsemilla_commit`. | `complete_curve_gen.py --check` |
 | `scripts/proofgen/valuecommit_gen_tables.py <version>` | `Gadgets/MulFixed/ValueCommitV.lean` and `ValueCommitR.lean`. | `valuecommit_gen_tables.py <version> --check` |
 | `scripts/proofgen/commit_ivk_gen_table.py <version>` | `Gadgets/MulFixed/CommitIvkR.lean`. | `commit_ivk_gen_table.py <version> --check` |
 | `scripts/proofgen/notecommit_gen_table.py <version>` | `Gadgets/MulFixed/NoteCommitR.lean`. | `notecommit_gen_table.py <version> --check` |
@@ -553,7 +612,7 @@ take a `<version>` are for the Action circuit.
 | `scripts/proofgen/mulfixed_tbl.py` | Nothing: `mulfixed_gen_table.py` imports it for reading the table. | None. |
 | `scripts/proofgen/mulfixed_base_field_gen_table.py <version> nullifierKTable '<doc name>' <file>` | `Gadgets/MulFixed/NullifierK.lean`, as `<file>`. | The same command with `--check` as its first argument. |
 | `scripts/proofgen/generators_gen.py` | Every module of `Orchard/Proofs/Generators/`. | `generators_gen.py --check` |
-| `scripts/proofgen/cert.py` | Nothing: `generators_gen.py` imports it for computing a certificate and for reading a point from a Rust file. | None. |
+| `scripts/proofgen/cert.py` | Nothing: `generators_gen.py` and `complete_curve_gen.py` import it for computing a certificate, and the first for reading a point from a Rust file. | None. |
 
 The `<doc name>` of a table is the name in the title of its module, in single
 quotes: ``'the spend authorization base `𝒢^Orchard`'`` and
