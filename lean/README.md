@@ -6,6 +6,7 @@ specification to the circuits this crate proves and verifies.
 | Path | What it is |
 | --- | --- |
 | `Orchard/Spec/Action.lean` | The Action statement, as the protocol specification gives it. |
+| `Orchard/Spec/IronwoodJoinSplit.lean` | The IronwoodJoinSplit statement, as the [pqzcash page](https://github.com/zcash/pqzcash/blob/main/ragu-pcs/statement-ironwood-joinsplit.md) gives it. |
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
 | `Orchard/Circuit/IronwoodRecovery.lean` | The transcription of the IronwoodJoinSplit circuit, which recovers ZIP 2005 notes. Generated. No proof is about it yet. |
 | `Orchard/Proofs/<version>.lean` | Soundness and completeness of one circuit version for the Action statement: the soundness theorem, and the completeness theorem. |
@@ -297,9 +298,10 @@ subDir = "lean"
 ```
 
 The revision is the one that the crate's halo2 dependencies are built from (see "The
-halo2 version"): the transcriptions import the library's prelude, and the library's
-proofs are about the chips of that revision. After changing it, run
-`lake update Halo2` to rewrite `lake-manifest.json`.
+halo2 version"): the transcriptions import the library's prelude, the library's proofs
+are about the chips of that revision, and `Orchard/Spec/IronwoodJoinSplit.lean` takes
+BLAKE2b-512 from it. After changing it, run `lake update Halo2` to rewrite
+`lake-manifest.json`.
 
 To work on the library and this project together, require a checkout of halo2 by
 path in place of `git`, `rev`, and `subDir`, as `path = "../../halo2/lean"` for a
@@ -378,8 +380,8 @@ example writes it.
 
 #### The declared values
 
-The circuit declares the values of the IronwoodJoinSplit statement, which the
-module gives as
+The circuit declares the values of the statement in
+`Orchard/Spec/IronwoodJoinSplit.lean`, which the module gives as
 `IronwoodJoinSplit.witness`, `IronwoodJoinSplit.intermediate`, and
 `IronwoodJoinSplit.publicInputs`. A value has the name the Action circuit gives it
 where the two statements share it. A value that the statement has for each input or
