@@ -176,6 +176,12 @@ impl RecoveryKey {
         Some(self.key.capture_verifier(&instance_refs(instances), &proof))
     }
 
+    /// The key as a file that holds what its two digests hash.
+    #[cfg(all(test, feature = "recovery-fingerprint"))]
+    pub(super) fn export_key(&self) -> Vec<u8> {
+        self.key.export_key()
+    }
+
     /// Export one accepting run of the verifier as a Lean fixture.
     #[cfg(all(test, feature = "recovery-fingerprint"))]
     pub(super) fn dump_lean_fixture_honest(

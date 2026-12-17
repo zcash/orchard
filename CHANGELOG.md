@@ -19,7 +19,9 @@ and this project adheres to Rust's notion of
   `halo2_proofs/unstable-hinoki-fingerprint`. It gates test-only capture
   drivers that run the Hinoki verifier on the stored Recovery proof, and on
   that proof with one byte changed, and export each run as a Lean fixture.
-  It does not change the Recovery circuit, its key or proof acceptance.
+  Another driver writes the Recovery key as a file, for a model that
+  verifies with it. None of them changes the Recovery circuit, its key or
+  proof acceptance.
 
 ## [0.17.0-pre.0] - 2026-12-08
 
