@@ -231,6 +231,28 @@ impl RecoveryKey {
         )
     }
 
+    /// Export the run of the verifier on public inputs that the key does not take. The
+    /// verifier rejects them before it reads the proof.
+    #[cfg(all(test, feature = "recovery-fingerprint"))]
+    pub(super) fn dump_lean_fixture_refused_instance(
+        &self,
+        lean_namespace: &str,
+        instances: &[Vec<Fp>],
+        proof: &[u8],
+    ) -> String {
+        let instances = instance_refs(instances);
+        assert!(
+            !self.key.accepts_instance(&instances),
+            "public inputs that the key takes"
+        );
+        self.key.dump_hinoki_lean_fixture_rejected(
+            lean_namespace,
+            super::fingerprint::CIRCUIT_ID,
+            &instances,
+            proof,
+        )
+    }
+
     /// Return the digest of the complete key, which the pinned circuit description stores.
     pub(super) fn key_digest(&self) -> [u8; 32] {
         self.key.key_digest()
