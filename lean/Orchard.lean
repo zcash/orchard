@@ -8,6 +8,10 @@ public import Orchard.Proofs.InsecurePreNu6_2
 public import Orchard.Proofs.FixedPostNu6_2
 public import Orchard.Proofs.PostNu6_3
 public import Orchard.Proofs.Complete.HonestPath
+public import Orchard.Proofs.Inhabitant
+public import Orchard.Proofs.InsecurePreNu6_2.Inhabitant
+public import Orchard.Proofs.FixedPostNu6_2.Inhabitant
+public import Orchard.Proofs.PostNu6_3.Inhabitant
 public import Orchard.Proofs.Complete.Gadgets.CommitIvk
 public import Orchard.Proofs.Complete.Gadgets.NoteCommit
 public import Orchard.Proofs.Complete.Gadgets.CircuitChecks

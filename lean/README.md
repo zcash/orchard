@@ -92,15 +92,20 @@ besides. `Orchard/Proofs/Complete/HonestPath.lean` shows that the Merkle path th
 honest prover computes meets the Merkle path condition of `NoExceptionalCase` when
 every one of its hashes is a point.
 
+Neither direction would mean anything if nothing satisfied its hypotheses: soundness
+holds of a circuit that no assignment satisfies, and completeness of a statement that
+no input satisfies. `Orchard/Proofs/Inhabitant.lean` gives one primary and one
+auxiliary input, as numbers, and the kernel checks that they satisfy the Action
+statement and `NoExceptionalCase` by evaluating every hash, commitment, and scalar
+multiplication of the statement on them. Completeness then gives, for each version,
+an assignment that satisfies the circuit: `Inhabitant.accepts` of
+`Orchard/Proofs/<version>/Inhabitant.lean`.
+
 ### What is not proved
 
 Nothing here decides whether a circuit accepts a pair of inputs that satisfies the
 Action statement and meets an exceptional case of Sinsemilla.
 
-Nothing here exhibits a pair of inputs that satisfies the Action statement and meets
-no exceptional case, or an assignment that satisfies a circuit. Each theorem holds of
-every such pair or assignment; that one exists is shown by the tests of the Rust
-circuit, not in Lean.
 
 ## The layout of the proofs
 
@@ -113,11 +118,12 @@ soundness theorem, and the completeness theorem. Its proofs are calls into
 | --- | --- |
 | `Orchard/Proofs/View.lean` | The declared values of a circuit in types shared by every version (`View`), and the relations `View.Decodes`, `View.Encodes`, and `View.EncodesNu6_3` that the theorems are stated with. |
 | `Orchard/Proofs/Hypotheses.lean` | `NoExceptionalCase`, the hypothesis of the completeness theorems. |
+| `Orchard/Proofs/Inhabitant.lean` | A primary and an auxiliary input that satisfy the Action statement and `NoExceptionalCase`. It names no circuit: `Orchard/Proofs/<version>/Inhabitant.lean` proves that each version accepts the input. |
 | `Orchard/Proofs/Generators.lean` | `generators`, the generators with the coordinates that the implementation has, and what the proofs need of them: each window table is that of its base, and the coordinates of the Sinsemilla generators are those of points of the curve. |
 | `Orchard/Proofs/Generators/` | The coordinates of the Sinsemilla generators and starting points, and a certificate for the window table of each fixed base, each with the check that the kernel evaluates. Generated. |
 | `Orchard/Proofs/Connect.lean` | The command `action_circuit_view`, which defines `view` for a transcription. |
 | `Orchard/Proofs/Gadgets/` | What both directions use of the gadgets that are specific to Orchard: the `Contract`, `Constraints`, and `Gates` of `Commit^ivk` and `NoteCommit` (see "How a gadget of Orchard is stated"), the gates of the Action circuit itself (`CircuitChecks.lean`), the equivalences that carry the library's Sinsemilla and Merkle definitions to the statement's, and the window tables of the Orchard fixed bases. |
-| `Orchard/Proofs/<version>/` | What both directions use of one transcription (see "The shared modules of a version"). |
+| `Orchard/Proofs/<version>/` | What both directions use of one transcription, and an input that its circuit accepts (see "The shared modules of a version"). |
 | `Orchard/Proofs/Sound/` | The soundness proofs (see "The soundness proofs"). |
 | `Orchard/Proofs/Complete/` | The completeness proofs (see "The completeness proofs"). |
 
@@ -136,6 +142,7 @@ one satisfies a constraint, belongs in `Complete/`.
 | `MerkleLevels.lean` | The cells of each of the 32 levels of the Merkle path. Generated. |
 | `Constants.lean` | `Constants params`, what the proofs of a version need of the numbers that its circuit fixes, and its parts. `fullGeneratorTable`: under `SinsemillaConstants params`, the lookup table holds every generator, which is what completeness needs of it. |
 | `Generators.lean` | `constants`: `Constants` holds of `generators`. |
+| `Inhabitant.lean` | `Inhabitant.accepts`: the circuit accepts the input of `Orchard/Proofs/Inhabitant.lean`, by completeness, so some assignment satisfies it. For `InsecurePreNu6_2`, also `Inhabitant.acceptsAnchored`: the assignment satisfies the constraint that the circuit lacks. Hand-written for every version. |
 
 `Table.lean`, `Cells.lean`, `Constants.lean`, and `Generators.lean` are hand-written for
 `FixedPostNu6_2` and replayed for the other two versions (see "The generated and
@@ -425,8 +432,8 @@ python3 scripts/proofgen/replay.py InsecurePreNu6_2
 python3 scripts/proofgen/replay.py PostNu6_3
 ```
 
-`replay.py` does not write `View.lean`, which is hand-written for each version, nor
-the eight generated modules of the next section.
+`replay.py` does not write `View.lean` and `Inhabitant.lean`, which are hand-written
+for each version, nor the eight generated modules of the next section.
 
 A replayed module must read nothing that a version lacks (see "Circuit versions"):
 it would fail to build in that version, and `lake build` reports where. Of the
@@ -482,7 +489,7 @@ constant, run the table scripts and then `generators_gen.py`.
 | Script | Writes | Check |
 | --- | --- | --- |
 | `scripts/check.py` | Nothing. | Runs every check below, for every version. |
-| `scripts/proofgen/replay.py <target>` | Every module of `Orchard/Proofs/<target>/`, `Orchard/Proofs/Sound/<target>/`, and `Orchard/Proofs/Complete/<target>/` other than `View.lean` and the eight generated modules, from the three directories of `FixedPostNu6_2`. `<target>` is `InsecurePreNu6_2` or `PostNu6_3`. | `replay.py <target> --check`, which also fails if a directory of the target holds a module that is neither replayed, generated, nor `View.lean`. |
+| `scripts/proofgen/replay.py <target>` | Every module of `Orchard/Proofs/<target>/`, `Orchard/Proofs/Sound/<target>/`, and `Orchard/Proofs/Complete/<target>/` other than `View.lean`, `Inhabitant.lean`, and the eight generated modules, from the three directories of `FixedPostNu6_2`. `<target>` is `InsecurePreNu6_2` or `PostNu6_3`. | `replay.py <target> --check`, which also fails if a directory of the target holds a module that is neither replayed, generated, `View.lean`, nor `Inhabitant.lean`. |
 | `scripts/proofgen/merkle_gen.py <version> .` | `Orchard/Proofs/<version>/MerkleLevels.lean`, the cells of every level of the Merkle path, and `Orchard/Proofs/Sound/<version>/Merkle/Levels.lean`, the contract of each level. | `merkle_gen.py <version> . --check`, which also checks the `Q` of the `MerkleCRH` hashes. |
 | `scripts/proofgen/sinsemilla_gen.py <version>` | `CommitIvkRows.lean` and `NoteCommit/Rows.lean` of `Orchard/Proofs/Sound/<version>/`: the rows of the `hash_to_point` regions of `Commit^ivk` and of the two note commitments, and the contract of each region. | `sinsemilla_gen.py --check <version>` |
 | `scripts/proofgen/merkle_complete_gen.py <version>` | `MerklePath/HashToPointRegion.lean` and `MerklePath/LevelRegions.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` region of each Merkle chip, and the regions of each level of the Merkle path, each with its shape from the gates of the instruction. | `merkle_complete_gen.py --check <version>` |
@@ -582,3 +589,11 @@ the gate of one row of the region and three equalities of the circuit:
    `Orchard/Spec/Action.lean` the way `ActionStatementNu6_3` extends
    `ActionStatement`.
 8. Import `Orchard.Proofs.<version>` in `Orchard.lean`, with `public import`.
+9. Add `Orchard/Proofs/<version>/Inhabitant.lean`, in which `accepts` proves that the
+   version accepts the input of `Orchard/Proofs/Inhabitant.lean`, with
+   `assert_axioms`. Copy `Orchard/Proofs/FixedPostNu6_2/Inhabitant.lean` for a circuit
+   with the same statement, or `Orchard/Proofs/PostNu6_3/Inhabitant.lean` for one that
+   extends it. If the statement changed, give the input any new primary input that
+   the extended statement needs in `Orchard/Proofs/Inhabitant.lean`, as `pubNu6_3`
+   does. Import the module in `Orchard.lean`, and mark it in `.gitattributes` as
+   `View.lean` is.

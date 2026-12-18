@@ -23,7 +23,7 @@ is nonzero if a file would change.
 Two kinds of module are never replayed, because something else owns them in every
 circuit's directories:
 
-- `View.lean`, which is hand-written for each circuit; and
+- `View.lean` and `Inhabitant.lean`, which are hand-written for each circuit; and
 - the generated modules `MerkleLevels.lean` and `Sound/Merkle/Levels.lean`
   (`merkle_gen.py`), `Sound/CommitIvkRows.lean` and `Sound/NoteCommit/Rows.lean`
   (`sinsemilla_gen.py`), `Complete/MerklePath/HashToPointRegion.lean` and
@@ -43,7 +43,7 @@ ROOT = "Orchard/Proofs"
 # The directories that hold per-circuit modules, each relative to `ROOT` and followed by
 # the modules of a circuit that it holds and that this script does not write.
 TREES = (
-    ("", ("View.lean", "MerkleLevels.lean")),
+    ("", ("View.lean", "Inhabitant.lean", "MerkleLevels.lean")),
     ("Sound", ("Merkle/Levels.lean", "CommitIvkRows.lean", "NoteCommit/Rows.lean")),
     ("Complete", ("MerklePath/HashToPointRegion.lean", "MerklePath/LevelRegions.lean",
                   "Ivk/CommitHashRegion.lean", "NoteCommit/HashRegion.lean")),
