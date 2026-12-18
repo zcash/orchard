@@ -43,7 +43,7 @@ hypothesis, `NoExceptionalCase` (see "What is proved").
 
 | Transcription and `OrchardCircuitVersion` | Soundness | Completeness |
 | --- | --- | --- |
-| `InsecurePreNu6_2` | `action_sound_of_anchored`: the Action statement, given the constraint the circuit is missing as a hypothesis. `AcceptsAnchored.statement` is the same over the pairs the circuit accepts with that constraint. | `action_complete`: the circuit accepts, with an assignment that satisfies the missing constraint, every pair that satisfies the Action statement and `NoExceptionalCase`. `AcceptsAnchored.of_statement` is the same with the hypotheses as arguments. |
+| `InsecurePreNu6_2` | `action_sound_of_anchored`: the Action statement, given the constraint the circuit is missing as a hypothesis. `AcceptsAnchored.statement` is the same over the pairs the circuit accepts with that constraint. Without it the circuit is not sound: `not_sound` (`Orchard/Proofs/Counterexample.lean`). | `action_complete`: the circuit accepts, with an assignment that satisfies the missing constraint, every pair that satisfies the Action statement and `NoExceptionalCase`. `AcceptsAnchored.of_statement` is the same with the hypotheses as arguments. |
 | `FixedPostNu6_2` | `action_sound`: the Action statement. `Accepts.statement` is the same over the pairs the circuit accepts. | `action_complete`: the circuit accepts every pair that satisfies the Action statement and `NoExceptionalCase`. `Accepts.of_statement` is the same with the hypotheses as arguments. |
 | `PostNu6_3` | `action_sound` and `Accepts.statement`: the Action statement from NU6.3, which adds the `disableCrossAddress` input and the cross-address restriction. | `action_complete` and `Accepts.of_statement`, for the Action statement from NU6.3. |
 
@@ -116,8 +116,9 @@ soundness theorem, and the completeness theorem. Its proofs are calls into
 | Path | What it holds |
 | --- | --- |
 | `Orchard/Proofs/View.lean` | The declared values of a circuit in types shared by every version (`View`), and the relations `View.Decodes`, `View.Encodes`, and `View.EncodesNu6_3` that the theorems are stated with. |
-| `Orchard/Proofs/Hypotheses.lean` | `NoExceptionalCase`, the hypothesis of the completeness theorems. |
+| `Orchard/Proofs/Hypotheses.lean` | `NoExceptionalCase`, the hypothesis of the completeness theorems, and `ExceptAddressIntegrity`, the conditions of the statement other than diversified address integrity. |
 | `Orchard/Proofs/Inhabitant.lean` | A primary and an auxiliary input that satisfy the Action statement and `NoExceptionalCase`, and that every circuit version therefore accepts. |
+| `Orchard/Proofs/Counterexample.lean` | A primary and an auxiliary input that `InsecurePreNu6_2` accepts and the Action statement does not, and `InsecurePreNu6_2.not_sound`. |
 | `Orchard/Proofs/Generators.lean` | `generators`, the generators with the coordinates that the implementation has, and what the proofs need of them: each window table is that of its base, and the coordinates of the Sinsemilla generators are those of points of the curve. |
 | `Orchard/Proofs/Generators/` | The coordinates of the Sinsemilla generators and starting points, and a certificate for the window table of each fixed base, each with the check that the kernel evaluates. Generated. |
 | `Orchard/Proofs/Connect.lean` | The command `action_circuit_view`, which defines `view` for a transcription. |
@@ -236,14 +237,15 @@ written by a script for every version. Every other module is hand-written for
 | `NoteCommit/Regions.lean`, `NoteCommit/Old.lean`, `NoteCommit/New.lean`, and the generated `NoteCommit/HashRegion.lean` | The two note commitments: `noteCommitOld_complete` and `noteCommitNew_complete`, for inputs whose commitment is not `⊥`. `HashRegion.lean` builds their `hash_to_point` regions. |
 | `Ivk/Regions.lean`, `Ivk/Commit.lean`, `Ivk/Mul.lean`, and the generated `Ivk/CommitHashRegion.lean` | `Commit^ivk` and `[ivk] g_d_old`: `commitIvk_complete`, for inputs whose commitment is not `⊥`, and `ivkMul_complete`, for every scalar and every base other than the identity. |
 | `Value/FullWidth.lean`, `Value/Short.lean`, `Value/BaseFieldElem.lean`, `Value/Poseidon.lean`, `Value/ValueCommit.lean`, `Value/Nullifier.lean`, `Value/SpendAuth.lean` | The fixed-base multiplications and the Poseidon hash, and from them the value commitment, the nullifier, and `[alpha] SpendAuthG`: `valueCommit_complete`, `nullifier_complete`, and `spendAuth_complete`, for every input. |
-| `Pieces.lean` | The regions of the circuit itself, the instance cells of a primary input (`instances` and `PublicRows`), and `pieces_exist`: cells of the eight child namespaces that satisfy their constraints and hold the inputs, for every pair of inputs that satisfies the Action statement and `NoExceptionalCase`. |
+| `Pieces.lean` | The regions of the circuit itself, the instance cells of a primary input (`instances` and `PublicRows`), and `pieces_of`: cells of the eight child namespaces that satisfy their constraints and hold the inputs, for every pair of inputs that satisfies `ExceptAddressIntegrity` and `NoExceptionalCase`, given cells of `[ivk] g_d_old` whose result is `pk_d_old`. `pieces_exist` gives them for every pair that satisfies the Action statement. |
 
 `Orchard/Proofs/Complete/<version>.lean` is hand-written for every version, since the
 circuits differ in the fields of `Action` (see "Circuit versions"):
 `Orchard/Proofs/Complete/InsecurePreNu6_2.lean` also proves that the assignment
-satisfies the constraint the circuit lacks (`anchored`), and
-`Orchard/Proofs/Complete/PostNu6_3.lean` builds the region of the cross-address
-checks and the instance cell of `disableCrossAddress`.
+satisfies the constraint the circuit lacks (`anchored`), and that without it the
+circuit accepts inputs whose `pk_d_old` is not `[ivk] g_d_old`
+(`complete_insecureUnanchored`), and `Orchard/Proofs/Complete/PostNu6_3.lean` builds
+the region of the cross-address checks and the instance cell of `disableCrossAddress`.
 
 ### How a gadget of Orchard is stated
 
@@ -273,7 +275,10 @@ gates state, and have no `Gates`.
   hash is not `⊥`.
 - **`InsecurePreNu6_2`** does not constrain the base that the incomplete-addition
   rows of `[ivk] g_d_old` add. Its theorem, `action_sound_of_anchored`, takes that
-  constraint (`anchored`) as a hypothesis. The other two versions prove it.
+  constraint (`anchored`) as a hypothesis. The other two versions prove it. Without
+  it the circuit does not establish the statement: `InsecurePreNu6_2.not_sound` of
+  `Orchard/Proofs/Counterexample.lean` gives an input that the circuit accepts and
+  whose `pk_d_old` is not `[ivk] g_d_old`.
 
 ### What is assumed
 
@@ -591,3 +596,5 @@ the gate of one row of the region and three equalities of the circuit:
    that the version accepts the input there, as `fixedPostNu6_2_accepts` does, and
    add the theorem to `assert_axioms`. If the statement changed, give the input any
    new primary input that the extended statement needs, as `pubNu6_3` does.
+10. In `Orchard/Proofs/Counterexample.lean`, prove that the version rejects the input
+    there, as `fixedPostNu6_2_rejects` does, and add the theorem to `assert_axioms`.

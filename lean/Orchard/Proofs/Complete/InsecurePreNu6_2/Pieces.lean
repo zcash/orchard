@@ -29,11 +29,15 @@ auxiliary input that satisfy the Action statement and `NoExceptionalCase`.
   `PublicRows.encodes` is `View.Encodes` of them.
 - `Pieces` gathers cells of the eight child namespaces of the circuit that satisfy
   their constraints, with what each holds (its interface, of the modules of this
-  directory) over the inputs, and the four facts about the inputs that the regions of
-  the circuit itself need: `pk_d_old = [ivk] g_d_old`, the nullifier, `rk = [alpha] 𝒢 + ak`, and the
-  gate `Orchard circuit checks`.
-- `pieces_exist` gives such cells for every pair of inputs that satisfies the Action
-  statement and `NoExceptionalCase`.
+  directory) over the inputs, and the three facts about the inputs that the regions of
+  the circuit itself need: the nullifier, `rk = [alpha] 𝒢 + ak`, and the gate
+  `Orchard circuit checks`. The cells of `[ivk] g_d_old` hold `pk_d_old` in the result.
+- `pieces_of` gives such cells for every pair of inputs that satisfies the conditions of
+  the Action statement other than diversified address integrity
+  (`ExceptAddressIntegrity`) and `NoExceptionalCase`, given cells of `[ivk] g_d_old`
+  with the result `pk_d_old`. `pieces_exist` gives them for every pair that satisfies
+  the Action statement, with the cells of `ivkMul_complete`, which also hold the base
+  in the first row of the incomplete additions.
 
 Nothing here reads the structure `Action` of the transcription:
 `Orchard/Proofs/Complete/InsecurePreNu6_2.lean` builds its cells from these parts.
@@ -139,7 +143,7 @@ theorem PublicRows.encodes {pub : PrimaryInput} {instances : ℕ → ℕ → Fp}
 
 /-- Cells of the eight child namespaces of the circuit that satisfy their constraints
 and hold a primary and an auxiliary input, with the root that the Merkle path computes,
-`ivk`, and the new note's commitment. The last four fields are what the regions of the
+`ivk`, and the new note's commitment. The last three fields are what the regions of the
 circuit itself need of the inputs. -/
 structure Pieces (params : Params) (pub : PrimaryInput) (aux : AuxiliaryInput)
     (instances : ℕ → ℕ → Fp) (root ivk : Fp) (cmNew : Point)
@@ -173,7 +177,7 @@ structure Pieces (params : Params) (pub : PrimaryInput) (aux : AuxiliaryInput)
   commitIvkCells : CommitIvkInterface (extract aux.ak) aux.nk aux.rivk ivk commitIvk
   /-- `[ivk] g_d_old`. -/
   ivkMulHolds : Component.«ecc.mul».Constraints ivkMul
-  ivkMulCells : IvkMulInterface ivk aux.gdOld ivkMul
+  ivkMulCells : IvkMulInterface ivk aux.gdOld aux.pkdOld ivkMul
   /-- The old note's commitment. -/
   noteCommitOldHolds :
     Namespace.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi)».Constraints
@@ -188,8 +192,6 @@ structure Pieces (params : Params) (pub : PrimaryInput) (aux : AuxiliaryInput)
   noteCommitNewCells :
     NoteCommitNewInterface aux.gdNew aux.pkdNew aux.vNew pub.nfOld aux.psiNew aux.rcmNew cmNew
       noteCommitNew
-  /-- Diversified address integrity, for the `ivk` that `Commit^ivk` is. -/
-  pkdOld : (aux.pkdOld : Point) = ivk.val • (aux.gdOld : Point)
   /-- Nullifier integrity. -/
   nfOld : pub.nfOld = deriveNullifier params aux.nk aux.rhoOld aux.psiOld aux.cmOld
   /-- Spend authority, as the sum that the region `rk` computes. -/
@@ -200,19 +202,25 @@ structure Pieces (params : Params) (pub : PrimaryInput) (aux : AuxiliaryInput)
       (MulFixedShort.magnitude aux.vOld aux.vNew : Fp) (MulFixedShort.sign aux.vOld aux.vNew)
       root pub.rt (bit pub.enableSpends) (bit pub.enableOutputs)
 
-/-- For every primary and auxiliary input that satisfy the Action statement and meet no
-exceptional case of Sinsemilla, and instance cells that hold the encoding of the primary
-input, there are cells of the eight child namespaces of the circuit that satisfy their
-constraints and hold the inputs. -/
-theorem pieces_exist (params : Params) (consts : Constants params)
+/-- For every primary and auxiliary input that satisfy the conditions of the Action
+statement other than diversified address integrity and meet no exceptional case of
+Sinsemilla, and instance cells that hold the encoding of the primary input, there are
+cells of the eight child namespaces of the circuit that satisfy their constraints and
+hold the inputs, given, for the `ivk` that `Commit^ivk` is, cells of `[ivk] g_d_old`
+that satisfy their constraints with the result `pk_d_old`. The cells of
+`[ivk] g_d_old` are those given, so they have the property `P` that those have. -/
+theorem pieces_of (params : Params) (consts : Constants params)
     (order : ∀ P : Point, q • P = 0) {pub : PrimaryInput} {aux : AuxiliaryInput}
-    (statement : ActionStatement params pub aux)
+    (statement : ExceptAddressIntegrity params pub aux)
     (noExceptionalCase : NoExceptionalCase params pub aux)
+    {P : Component.«ecc.mul».Cells Fp → Prop}
+    (mul : ∀ ivk, commitIvk params aux.rivk (extract aux.ak) aux.nk = some ivk →
+      ∃ n, Component.«ecc.mul».Constraints n ∧ IvkMulInterface ivk aux.gdOld aux.pkdOld n ∧ P n)
     {instances : ℕ → ℕ → Fp} (rows : PublicRows pub instances) :
     ∃ (root ivk : Fp) (cmNew : Point) (merklePath : _) (valueCommit : _) (nullifier : _)
       (spendAuth : _) (commitIvk : _) (ivkMul : _) (noteCommitOld : _) (noteCommitNew : _),
       Pieces params pub aux instances root ivk cmNew merklePath valueCommit nullifier spendAuth
-        commitIvk ivkMul noteCommitOld noteCommitNew := by
+        commitIvk ivkMul noteCommitOld noteCommitNew ∧ P ivkMul := by
   obtain ⟨root, pathDefined, hroot⟩ := noExceptionalCase.merklePath
   obtain ⟨merklePath, merklePathHolds, merklePathCells⟩ :=
     merklePath_complete consts.merkle pathDefined
@@ -229,7 +237,7 @@ theorem pieces_exist (params : Params) (consts : Constants params)
   obtain ⟨ivk, hivk, commitIvk, commitIvkHolds, commitIvkCells⟩ :=
     commitIvk_complete_of_ne_none consts.commitIvk (order _) (extract aux.ak) aux.nk
       aux.rivk.isLt noExceptionalCase.commitIvk
-  obtain ⟨ivkMul, ivkMulHolds, ivkMulCells⟩ := ivkMul_complete ivk aux.gdOld.2 (order _)
+  obtain ⟨ivkMul, ivkMulHolds, ivkMulCells, hP⟩ := mul ivk hivk
   have hOld :
       noteCommit params aux.rcmOld aux.gdOld aux.pkdOld aux.vOld aux.rhoOld aux.psiOld
         = some aux.cmOld := by
@@ -268,12 +276,32 @@ theorem pieces_exist (params : Params) (consts : Constants params)
       noteCommitOldCells := noteCommitOldCells
       noteCommitNewHolds := noteCommitNewHolds
       noteCommitNewCells := noteCommitNewCells
-      pkdOld := statement.diversifiedAddressIntegrity ivk hivk
       nfOld := statement.nullifierIntegrity
       rk := statement.spendAuthority.symm
       checks :=
         CircuitChecks.complete aux.vOld aux.vNew (hroot.imp_left Fin.val_eq_zero_iff.2)
           (statement.enableSpend.imp_left Fin.val_eq_zero_iff.2)
-          (statement.enableOutput.imp_left Fin.val_eq_zero_iff.2) }⟩
+          (statement.enableOutput.imp_left Fin.val_eq_zero_iff.2) }, hP⟩
+
+/-- For every primary and auxiliary input that satisfy the Action statement and meet no
+exceptional case of Sinsemilla, and instance cells that hold the encoding of the primary
+input, there are cells of the eight child namespaces of the circuit that satisfy their
+constraints and hold the inputs, with the base in the first row of the incomplete
+additions of `[ivk] g_d_old`. -/
+theorem pieces_exist (params : Params) (consts : Constants params)
+    (order : ∀ P : Point, q • P = 0) {pub : PrimaryInput} {aux : AuxiliaryInput}
+    (statement : ActionStatement params pub aux)
+    (noExceptionalCase : NoExceptionalCase params pub aux)
+    {instances : ℕ → ℕ → Fp} (rows : PublicRows pub instances) :
+    ∃ (root ivk : Fp) (cmNew : Point) (merklePath : _) (valueCommit : _) (nullifier : _)
+      (spendAuth : _) (commitIvk : _) (ivkMul : _) (noteCommitOld : _) (noteCommitNew : _),
+      Pieces params pub aux instances root ivk cmNew merklePath valueCommit nullifier spendAuth
+        commitIvk ivkMul noteCommitOld noteCommitNew ∧ IvkMulAnchored aux.gdOld ivkMul :=
+  pieces_of params consts order statement.exceptAddressIntegrity noExceptionalCase
+    (fun ivk hivk => by
+      obtain ⟨n, holds, cells, anchored⟩ := ivkMul_complete ivk aux.gdOld.2 (order _)
+      rw [← statement.diversifiedAddressIntegrity ivk hivk] at cells
+      exact ⟨n, holds, cells, anchored⟩)
+    rows
 
 end Orchard.Circuit.InsecurePreNu6_2
