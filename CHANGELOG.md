@@ -15,6 +15,14 @@ and this project adheres to Rust's notion of
   Until Hinoki is released, this branch pins `halo2_gadgets`, `halo2_proofs`
   and `halo2_poseidon` directly. Downstream crates that share Halo 2 types
   with Orchard should use the same Git URL and revision as `Cargo.toml`.
+- The `recovery-fingerprint` feature flag, enabling `recovery-circuit` and
+  `halo2_proofs/unstable-hinoki-fingerprint`. It gates test-only capture
+  drivers that run the Hinoki verifier on the stored Recovery proof, on that
+  proof with one byte changed, and on public inputs that the key does not
+  take, and export each run as a Lean fixture.
+  Another driver writes the Recovery key as a file, for a model that
+  verifies with it. None of them changes the Recovery circuit, its key or
+  proof acceptance.
 
 ## [0.17.0-pre.0] - 2026-12-08
 

@@ -77,18 +77,20 @@ proptest = { version = "1", optional = true }
 
 # Recovery needs the unreleased Hinoki backend and gadgets in Halo 2 PR #1019.
 # Cargo ignores a dependency's [patch] entries, so pin the three Halo 2 crates
-# together here until compatible releases are available.
+# together here until compatible releases are available. The pinned commit is
+# that PR's head with the verifier capture tooling that `recovery-fingerprint`
+# uses, which is off unless that feature is on.
 [dependencies.halo2_gadgets]
 version = "0.6"
 git = "https://github.com/zcash/halo2.git"
-rev = "05349366226b02caa462b019ce924d10474a7646"
+rev = "fb30c810e1b5c233216a83e9aef1e71415f2ff44"
 optional = true
 default-features = false
 
 [dependencies.halo2_proofs]
 version = "0.4"
 git = "https://github.com/zcash/halo2.git"
-rev = "05349366226b02caa462b019ce924d10474a7646"
+rev = "fb30c810e1b5c233216a83e9aef1e71415f2ff44"
 optional = true
 default-features = false
 features = ["batch", "floor-planner-v1-legacy-pdqsort"]
@@ -97,7 +99,7 @@ features = ["batch", "floor-planner-v1-legacy-pdqsort"]
 package = "halo2_poseidon"
 version = "0.2"
 git = "https://github.com/zcash/halo2.git"
-rev = "05349366226b02caa462b019ce924d10474a7646"
+rev = "fb30c810e1b5c233216a83e9aef1e71415f2ff44"
 
 [dev-dependencies]
 criterion = "0.5"
@@ -112,7 +114,7 @@ shardtree = "0.8"
 [dev-dependencies.halo2_gadgets]
 version = "0.6"
 git = "https://github.com/zcash/halo2.git"
-rev = "05349366226b02caa462b019ce924d10474a7646"
+rev = "fb30c810e1b5c233216a83e9aef1e71415f2ff44"
 features = ["test-dependencies"]
 
 [target.'cfg(unix)'.dev-dependencies]
@@ -133,6 +135,7 @@ multicore = ["std", "dep:rayon", "halo2_proofs?/multicore"]
 dev-graph = ["halo2_proofs?/dev-graph", "image", "plotters"]
 verifier-fingerprint = ["circuit", "halo2_proofs/unstable-verifier-fingerprint"]
 recovery-circuit = ["circuit", "dep:blake3", "halo2_gadgets/unstable-hinoki", "test-dependencies"]
+recovery-fingerprint = ["recovery-circuit", "halo2_proofs/unstable-hinoki-fingerprint"]
 test-dependencies = ["proptest", "rand/std", "rand/std_rng"]
 zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroize"]
 # Sinsemilla's position-weighted tables, built on first use, covering Orchard Merkle messages.
