@@ -165,6 +165,88 @@ impl RecoveryKey {
         HinokiProof::from_bytes(&self.key, bytes)
     }
 
+    /// Run the verifier on proof bytes and record what it did, or `None` if they do not decode.
+    #[cfg(all(test, feature = "recovery-fingerprint"))]
+    pub(super) fn capture_verifier(
+        &self,
+        instances: &[Vec<Fp>],
+        proof: &[u8],
+    ) -> Option<halo2_proofs::plonk::hinoki::fingerprint::VerifierCapture> {
+        let proof = self.decode_proof(instances, proof)?;
+        Some(self.key.capture_verifier(&instance_refs(instances), &proof))
+    }
+
+    /// The offset in proof bytes at which a stage of the verifier starts to read its own part
+    /// of the proof, or `None` if they do not decode or the stage reads none of it.
+    #[cfg(all(test, feature = "recovery-fingerprint"))]
+    pub(super) fn stage_offset(
+        &self,
+        instances: &[Vec<Fp>],
+        proof: &[u8],
+        stage: halo2_proofs::plonk::hinoki::fingerprint::Stage,
+    ) -> Option<usize> {
+        self.decode_proof(instances, proof)?
+            .stage_offset(&self.key, stage)
+    }
+
+    /// Export one accepting run of the verifier as a Lean fixture.
+    #[cfg(all(test, feature = "recovery-fingerprint"))]
+    pub(super) fn dump_lean_fixture_honest(
+        &self,
+        lean_namespace: &str,
+        instances: &[Vec<Fp>],
+        proof: &[u8],
+    ) -> String {
+        let instances = instance_refs(instances);
+        assert!(self.check_instance(&instances), "invalid public inputs");
+        self.key.dump_hinoki_lean_fixture_honest(
+            lean_namespace,
+            super::fingerprint::CIRCUIT_ID,
+            &instances,
+            proof,
+        )
+    }
+
+    /// Export one rejecting run of the verifier as a Lean fixture.
+    #[cfg(all(test, feature = "recovery-fingerprint"))]
+    pub(super) fn dump_lean_fixture_rejected(
+        &self,
+        lean_namespace: &str,
+        instances: &[Vec<Fp>],
+        proof: &[u8],
+    ) -> String {
+        let instances = instance_refs(instances);
+        assert!(self.check_instance(&instances), "invalid public inputs");
+        self.key.dump_hinoki_lean_fixture_rejected(
+            lean_namespace,
+            super::fingerprint::CIRCUIT_ID,
+            &instances,
+            proof,
+        )
+    }
+
+    /// Export the run of the verifier on public inputs that the key does not take. The
+    /// verifier rejects them before it reads the proof.
+    #[cfg(all(test, feature = "recovery-fingerprint"))]
+    pub(super) fn dump_lean_fixture_refused_instance(
+        &self,
+        lean_namespace: &str,
+        instances: &[Vec<Fp>],
+        proof: &[u8],
+    ) -> String {
+        let instances = instance_refs(instances);
+        assert!(
+            !self.key.accepts_instance(&instances),
+            "public inputs that the key takes"
+        );
+        self.key.dump_hinoki_lean_fixture_rejected(
+            lean_namespace,
+            super::fingerprint::CIRCUIT_ID,
+            &instances,
+            proof,
+        )
+    }
+
     /// Return the digest of the complete key, which the pinned circuit description stores.
     pub(super) fn key_digest(&self) -> [u8; 32] {
         self.key.key_digest()

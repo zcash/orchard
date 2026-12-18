@@ -141,6 +141,8 @@ mod testing;
 mod tree;
 
 pub use testing::RecoveryBenchmarkFixture;
+#[cfg(all(test, feature = "recovery-fingerprint"))]
+mod fingerprint;
 #[cfg(test)]
 mod tests;
 
