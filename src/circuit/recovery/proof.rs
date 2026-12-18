@@ -176,6 +176,19 @@ impl RecoveryKey {
         Some(self.key.capture_verifier(&instance_refs(instances), &proof))
     }
 
+    /// The offset in proof bytes at which a stage of the verifier starts to read its own part
+    /// of the proof, or `None` if they do not decode or the stage reads none of it.
+    #[cfg(all(test, feature = "recovery-fingerprint"))]
+    pub(super) fn stage_offset(
+        &self,
+        instances: &[Vec<Fp>],
+        proof: &[u8],
+        stage: halo2_proofs::plonk::hinoki::fingerprint::Stage,
+    ) -> Option<usize> {
+        self.decode_proof(instances, proof)?
+            .stage_offset(&self.key, stage)
+    }
+
     /// The key as a file that holds what its two digests hash.
     #[cfg(all(test, feature = "recovery-fingerprint"))]
     pub(super) fn export_key(&self) -> Vec<u8> {

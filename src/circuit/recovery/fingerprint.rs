@@ -14,9 +14,14 @@
 //!   `circuit_description_ironwood_recovery` pins.
 //! * Hinoki's verifier stops at the first check that fails. A rejected capture therefore ends
 //!   at that check and records the stage that it was in. Each one here changes one bit of the
-//!   stored proof: in the nonce of the first proof of work, in the salt of the last opened row,
-//!   or in BEEP's final message. The first two fail at a hash check, and the third at an
-//!   equation, after every hash check before it has passed.
+//!   stored proof, and between them they stop in every stage that reads the proof:
+//!   * in the nonce of the first proof of work, which fails;
+//!   * at the start of the part that the Pallas reduction, the bit sumcheck, the BitZ
+//!     reduction or the ring switch reads, each of which then fails at a proof of work of
+//!     its own;
+//!   * in BEEP's final message, which fails an equation after every hash check before it
+//!     has passed;
+//!   * in the salt of the last opened row, which fails the Merkle check of that row.
 //!
 //! Set the `ORCHARD_LEAN_RECOVERY_*_OUT` variable of a driver to write its fixture. Without it
 //! the driver still runs the capture and its assertions.
@@ -35,7 +40,7 @@ use alloc::{string::String, vec::Vec};
 use std::fs;
 
 use ff::PrimeField;
-use halo2_proofs::plonk::hinoki::fingerprint::TranscriptEvent;
+use halo2_proofs::plonk::hinoki::fingerprint::{Stage, TranscriptEvent};
 
 use super::{proof::RecoveryKey, testing::join_split_fixture, Fp, FIELD_BYTES};
 
@@ -144,6 +149,114 @@ fn recovery_fingerprint_capture_rejected_work() {
     );
     assert_stages(&fixture, ".publicInputs, .circuitWork");
     write_if_requested("ORCHARD_LEAN_RECOVERY_REJECTED_WORK_FIXTURE_OUT", &fixture);
+}
+
+/// Capture the stored proof with one bit changed at the start of the part that `stage` reads.
+/// The stages before it see the bytes that they accepted, so the run stops in `stage`: here
+/// each time at a proof of work, which no longer matches the messages that it follows.
+fn capture_rejected_in(stage: Stage, namespace: &str, stages: &str, variable: &str) {
+    let (key, instances, mut proof) = stored_case();
+    let offset = key
+        .stage_offset(&instances, &proof, stage)
+        .expect("the part of the proof that the stage reads");
+    proof[offset] ^= 1;
+    let capture = key
+        .capture_verifier(&instances, &proof)
+        .expect("the changed proof decodes");
+    assert_eq!(capture.rejected_in(), Some(stage));
+    // The last thing that the run did was a proof-of-work check, which failed.
+    let last = capture
+        .transcripts
+        .last()
+        .and_then(|transcript| transcript.events.last());
+    assert!(matches!(
+        last,
+        Some(
+            TranscriptEvent::Work {
+                accepted: false,
+                ..
+            } | TranscriptEvent::CircuitWork {
+                accepted: false,
+                ..
+            }
+        )
+    ));
+    let fixture = key.dump_lean_fixture_rejected(namespace, &instances, &proof);
+    assert_stages(&fixture, stages);
+    write_if_requested(variable, &fixture);
+}
+
+/// The verifier rejects the stored proof with another first message of the Pallas reduction,
+/// at a proof of work of that reduction.
+///
+/// ```text
+/// ORCHARD_LEAN_RECOVERY_REJECTED_PALLAS_REDUCTION_FIXTURE_OUT=Fixture.lean \
+///   cargo test --release --locked --lib --features recovery-fingerprint \
+///   circuit::recovery::fingerprint::recovery_fingerprint_capture_rejected_pallas_reduction
+/// ```
+#[test]
+fn recovery_fingerprint_capture_rejected_pallas_reduction() {
+    capture_rejected_in(
+        Stage::PallasReduction,
+        "PQZcash.Hinoki.Fixtures.Recovery.RejectedPallasReduction",
+        ".publicInputs, .circuitWork, .pallasReduction",
+        "ORCHARD_LEAN_RECOVERY_REJECTED_PALLAS_REDUCTION_FIXTURE_OUT",
+    );
+}
+
+/// The verifier rejects the stored proof with another first message of the bit sumcheck, at a
+/// proof of work of that sumcheck.
+///
+/// ```text
+/// ORCHARD_LEAN_RECOVERY_REJECTED_BIT_SUMCHECK_FIXTURE_OUT=Fixture.lean \
+///   cargo test --release --locked --lib --features recovery-fingerprint \
+///   circuit::recovery::fingerprint::recovery_fingerprint_capture_rejected_bit_sumcheck
+/// ```
+#[test]
+fn recovery_fingerprint_capture_rejected_bit_sumcheck() {
+    capture_rejected_in(
+        Stage::BitSumcheck,
+        "PQZcash.Hinoki.Fixtures.Recovery.RejectedBitSumcheck",
+        ".publicInputs, .circuitWork, .pallasReduction, .bitSumcheck",
+        "ORCHARD_LEAN_RECOVERY_REJECTED_BIT_SUMCHECK_FIXTURE_OUT",
+    );
+}
+
+/// The verifier rejects the stored proof with another first message of the BitZ reduction, at
+/// a proof of work of that reduction.
+///
+/// ```text
+/// ORCHARD_LEAN_RECOVERY_REJECTED_FP64_REDUCTION_FIXTURE_OUT=Fixture.lean \
+///   cargo test --release --locked --lib --features recovery-fingerprint \
+///   circuit::recovery::fingerprint::recovery_fingerprint_capture_rejected_fp64_reduction
+/// ```
+#[test]
+fn recovery_fingerprint_capture_rejected_fp64_reduction() {
+    capture_rejected_in(
+        Stage::Fp64Reduction,
+        "PQZcash.Hinoki.Fixtures.Recovery.RejectedFp64Reduction",
+        ".publicInputs, .circuitWork, .pallasReduction, .bitSumcheck, .fp64Reduction",
+        "ORCHARD_LEAN_RECOVERY_REJECTED_FP64_REDUCTION_FIXTURE_OUT",
+    );
+}
+
+/// The verifier rejects the stored proof with another first message of the ring switch, at a
+/// proof of work of the ring switch.
+///
+/// ```text
+/// ORCHARD_LEAN_RECOVERY_REJECTED_RING_SWITCH_FIXTURE_OUT=Fixture.lean \
+///   cargo test --release --locked --lib --features recovery-fingerprint \
+///   circuit::recovery::fingerprint::recovery_fingerprint_capture_rejected_ring_switch
+/// ```
+#[test]
+fn recovery_fingerprint_capture_rejected_ring_switch() {
+    capture_rejected_in(
+        Stage::RingSwitch,
+        "PQZcash.Hinoki.Fixtures.Recovery.RejectedRingSwitch",
+        ".publicInputs, .circuitWork, .pallasReduction, .bitSumcheck, .fp64Reduction, \
+         .ringSwitch",
+        "ORCHARD_LEAN_RECOVERY_REJECTED_RING_SWITCH_FIXTURE_OUT",
+    );
 }
 
 /// The verifier rejects the stored proof with another last element of BEEP's final message, at
