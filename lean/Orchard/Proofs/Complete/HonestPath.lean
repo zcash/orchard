@@ -70,6 +70,38 @@ theorem honestNode_levels {params : Params} {path : Vector Fp 32} {pos : ℕ} {l
           Function.update_self _ _ _⟩
     · simp [hlt] at h
 
+/-- The hash that takes an honest prover from the node at level `i` to the next. -/
+def honestStep (params : Params) (path : Vector Fp 32) (pos i : ℕ) (node : Fp) : Option Fp :=
+  if h : i < 32 then
+    (Sinsemilla.hashToPoint params.sinsemillaS params.merkleCRHQ
+      (i2lebsp 10 i ++
+        i2lebsp 255 (if pos.testBit i then path[(⟨i, h⟩ : Fin 32)] else node).val ++
+        i2lebsp 255 (if pos.testBit i then node else path[(⟨i, h⟩ : Fin 32)]).val)).map
+      extract
+  else none
+
+/-- The node at level `i + 1` is the step from the node at level `i`. -/
+theorem honestNode_succ (params : Params) (path : Vector Fp 32) (pos : ℕ) (leaf : Fp) (i : ℕ) :
+    honestNode params path pos leaf (i + 1)
+      = (honestNode params path pos leaf i).bind (honestStep params path pos i) := rfl
+
+/-- The nodes of the path that an honest prover computes are `nodes` when the first is
+the leaf and each step gives the next. Each step is a hypothesis of its own, so that the
+kernel can evaluate the hashes one at a time. -/
+theorem honestNode_of_steps {params : Params} {path : Vector Fp 32} {pos : ℕ} {leaf : Fp}
+    {nodes : Vector Fp 33} (h0 : nodes[0] = leaf)
+    (steps : ∀ i : Fin 32, honestStep params path pos i nodes[i] = some nodes[i.val + 1]) :
+    honestNode params path pos leaf 32 = some nodes[32] := by
+  have h : ∀ i (hi : i ≤ 32), honestNode params path pos leaf i = some nodes[i] := by
+    intro i
+    induction i with
+    | zero => intro _; rw [h0]; rfl
+    | succ i ih =>
+      intro hi
+      rw [honestNode_succ, ih (by omega), Option.bind_some]
+      exact steps ⟨i, by omega⟩
+  exact h 32 le_rfl
+
 /-- A path on which no hash that an honest prover computes is `⊥` is a path on which
 no hash is `⊥`, to the root that the prover computes. -/
 theorem MerklePathDefined.of_honestNode {params : Params} {path : Vector Fp 32} {pos : ℕ}
@@ -81,6 +113,6 @@ theorem MerklePathDefined.of_honestNode {params : Params} {path : Vector Fp 32} 
 /-! ## The axioms the theorems depend on -/
 
 open Halo2.Proofs in
-assert_axioms MerklePathDefined.of_honestNode
+assert_axioms MerklePathDefined.of_honestNode honestNode_of_steps
 
 end Orchard.Proofs.Complete

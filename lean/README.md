@@ -92,15 +92,19 @@ besides. `Orchard/Proofs/Complete/HonestPath.lean` shows that the Merkle path th
 honest prover computes meets the Merkle path condition of `NoExceptionalCase` when
 every one of its hashes is a point.
 
+Neither direction would mean anything if nothing satisfied its hypotheses: soundness
+holds of a circuit that no assignment satisfies, and completeness of a statement that
+no input satisfies. `Orchard/Proofs/Inhabitant.lean` gives one primary and one
+auxiliary input, as numbers, and the kernel checks that they satisfy the Action
+statement and `NoExceptionalCase` by evaluating every hash, commitment, and scalar
+multiplication of the statement on them. Completeness then gives, for each version,
+an assignment that satisfies the circuit.
+
 ### What is not proved
 
 Nothing here decides whether a circuit accepts a pair of inputs that satisfies the
 Action statement and meets an exceptional case of Sinsemilla.
 
-Nothing here exhibits a pair of inputs that satisfies the Action statement and meets
-no exceptional case, or an assignment that satisfies a circuit. Each theorem holds of
-every such pair or assignment; that one exists is shown by the tests of the Rust
-circuit, not in Lean.
 
 ## The layout of the proofs
 
@@ -113,6 +117,7 @@ soundness theorem, and the completeness theorem. Its proofs are calls into
 | --- | --- |
 | `Orchard/Proofs/View.lean` | The declared values of a circuit in types shared by every version (`View`), and the relations `View.Decodes`, `View.Encodes`, and `View.EncodesNu6_3` that the theorems are stated with. |
 | `Orchard/Proofs/Hypotheses.lean` | `NoExceptionalCase`, the hypothesis of the completeness theorems. |
+| `Orchard/Proofs/Inhabitant.lean` | A primary and an auxiliary input that satisfy the Action statement and `NoExceptionalCase`, and that every circuit version therefore accepts. |
 | `Orchard/Proofs/Generators.lean` | `generators`, the generators with the coordinates that the implementation has, and what the proofs need of them: each window table is that of its base, and the coordinates of the Sinsemilla generators are those of points of the curve. |
 | `Orchard/Proofs/Generators/` | The coordinates of the Sinsemilla generators and starting points, and a certificate for the window table of each fixed base, each with the check that the kernel evaluates. Generated. |
 | `Orchard/Proofs/Connect.lean` | The command `action_circuit_view`, which defines `view` for a transcription. |
@@ -582,3 +587,7 @@ the gate of one row of the region and three equalities of the circuit:
    `Orchard/Spec/Action.lean` the way `ActionStatementNu6_3` extends
    `ActionStatement`.
 8. Import `Orchard.Proofs.<version>` in `Orchard.lean`, with `public import`.
+9. In `Orchard/Proofs/Inhabitant.lean`, import `Orchard.Proofs.<version>` and prove
+   that the version accepts the input there, as `fixedPostNu6_2_accepts` does, and
+   add the theorem to `assert_axioms`. If the statement changed, give the input any
+   new primary input that the extended statement needs, as `pubNu6_3` does.
