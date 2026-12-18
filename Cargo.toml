@@ -83,14 +83,14 @@ proptest = { version = "1", optional = true }
 [dependencies.halo2_gadgets]
 version = "0.6"
 git = "https://github.com/zcash/halo2.git"
-rev = "af38d371fca64e33db2347714feb7a7ff7d0b2f2"
+rev = "fb30c810e1b5c233216a83e9aef1e71415f2ff44"
 optional = true
 default-features = false
 
 [dependencies.halo2_proofs]
 version = "0.4"
 git = "https://github.com/zcash/halo2.git"
-rev = "af38d371fca64e33db2347714feb7a7ff7d0b2f2"
+rev = "fb30c810e1b5c233216a83e9aef1e71415f2ff44"
 optional = true
 default-features = false
 features = ["batch", "floor-planner-v1-legacy-pdqsort"]
@@ -99,7 +99,7 @@ features = ["batch", "floor-planner-v1-legacy-pdqsort"]
 package = "halo2_poseidon"
 version = "0.2"
 git = "https://github.com/zcash/halo2.git"
-rev = "af38d371fca64e33db2347714feb7a7ff7d0b2f2"
+rev = "fb30c810e1b5c233216a83e9aef1e71415f2ff44"
 
 [dev-dependencies]
 criterion = "0.5"
@@ -114,7 +114,7 @@ shardtree = "0.8"
 [dev-dependencies.halo2_gadgets]
 version = "0.6"
 git = "https://github.com/zcash/halo2.git"
-rev = "af38d371fca64e33db2347714feb7a7ff7d0b2f2"
+rev = "fb30c810e1b5c233216a83e9aef1e71415f2ff44"
 features = ["test-dependencies"]
 
 [target.'cfg(unix)'.dev-dependencies]
