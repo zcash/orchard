@@ -151,6 +151,17 @@ fn recovery_fingerprint_capture() {
     assert!(fixture.contains(&format!("keyDigest := \"{}\"", hex::encode(pinned))));
     // The Recovery key has compact proofs of work in its reductions.
     assert!(fixture.contains(", compactWork := true }\n"));
+    // The verifier holds the weights of Recovery's binary circuit in no table. So the binary
+    // claim has no term, and the fixture records its weights by their evaluation.
+    let capture = key
+        .capture_verifier(&instances, &proof)
+        .expect("the stored proof decodes");
+    let binary = capture.claims.binary.expect("the binary claim");
+    assert!(binary.terms.is_empty());
+    assert!(fixture.contains(&format!(
+        "evaluation := \"{}\"",
+        hex::encode(binary.evaluation)
+    )));
     // The capture is a function of the key, the public inputs and the proof.
     assert_eq!(
         fixture,
