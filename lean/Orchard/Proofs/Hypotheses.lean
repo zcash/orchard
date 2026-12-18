@@ -149,9 +149,47 @@ theorem NoExceptionalCase.merklePathValidity {params : Params} {pub : PrimaryInp
   · exact .inl zero
   · exact .inr (anchor ▸ path.merklePath)
 
+/-! ## The statement without diversified address integrity -/
+
+/-- The conditions of the Action statement other than diversified address integrity and
+Merkle path validity, which `NoExceptionalCase` implies. The completeness proofs use
+diversified address integrity only for the result of `[ivk] g_d_old`, so they also give
+an assignment for these conditions and any other result that the multiplication can
+have. -/
+structure ExceptAddressIntegrity (params : Params) (pub : PrimaryInput) (aux : AuxiliaryInput) :
+    Prop where
+  /-- Old note commitment integrity. -/
+  oldNoteCommitmentIntegrity :
+    noteCommit params aux.rcmOld aux.gdOld aux.pkdOld aux.vOld aux.rhoOld aux.psiOld
+      ∈ [some aux.cmOld, none]
+  /-- Value commitment integrity. -/
+  valueCommitmentIntegrity :
+    pub.cvNet = valueCommit params aux.rcv ((aux.vOld : ℤ) - (aux.vNew : ℤ))
+  /-- Nullifier integrity. -/
+  nullifierIntegrity :
+    pub.nfOld = deriveNullifier params aux.nk aux.rhoOld aux.psiOld aux.cmOld
+  /-- Spend authority. -/
+  spendAuthority : pub.rk = randomizePublic params aux.alpha aux.ak
+  /-- New note commitment integrity, where `ρ_new = nf_old`. -/
+  newNoteCommitmentIntegrity :
+    (noteCommit params aux.rcmNew aux.gdNew aux.pkdNew aux.vNew pub.nfOld aux.psiNew).map extract
+      ∈ [some pub.cmx, none]
+  /-- Enable spend flag. -/
+  enableSpend : aux.vOld = 0 ∨ pub.enableSpends = true
+  /-- Enable output flag. -/
+  enableOutput : aux.vNew = 0 ∨ pub.enableOutputs = true
+
+/-- The Action statement implies its conditions other than diversified address
+integrity. -/
+theorem _root_.Orchard.Spec.ActionStatement.exceptAddressIntegrity {params : Params}
+    {pub : PrimaryInput} {aux : AuxiliaryInput} (h : ActionStatement params pub aux) :
+    ExceptAddressIntegrity params pub aux :=
+  ⟨h.oldNoteCommitmentIntegrity, h.valueCommitmentIntegrity, h.nullifierIntegrity,
+    h.spendAuthority, h.newNoteCommitmentIntegrity, h.enableSpend, h.enableOutput⟩
+
 /-! ## The axioms the theorems depend on -/
 
 open Halo2.Proofs in
-assert_axioms NoExceptionalCase.merklePathValidity
+assert_axioms NoExceptionalCase.merklePathValidity ActionStatement.exceptAddressIntegrity
 
 end Orchard.Proofs.Complete

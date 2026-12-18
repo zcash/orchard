@@ -2,6 +2,7 @@ module
 
 public import Orchard.Proofs.Complete.InsecurePreNu6_2.Pieces
 public import Orchard.Proofs.InsecurePreNu6_2.Cells
+public import Halo2.Gadgets.Ecc.Mul.InsecureUnanchored
 
 /-!
 # The circuit before NU6.2 is satisfiable
@@ -23,6 +24,16 @@ rows of `[ivk] g_d_old` is `g_d_old`.
   satisfies the constraint that the circuit lacks.
 - `complete` is the statement. `action_complete` of
   `Orchard/Proofs/InsecurePreNu6_2.lean` is this theorem.
+
+The circuit does not copy `g_d_old` into the first row of the incomplete additions of
+`[ivk] g_d_old`, and it is satisfiable without it. `ivkMul_insecureUnanchored` gives
+cells of `[ivk] g_d_old` with `-g_d_old` in those rows and the base in every other
+group of base cells, whose result is `[flipped k + 2^254] g_d_old` for
+`k = ivk + t_q` (`Halo2.Gadgets.Ecc.Mul.InsecureUnanchored.complete`).
+`complete_insecureUnanchored` is the statement for inputs whose `pk_d_old` is that
+point: an assignment satisfies the circuit when they meet the conditions of the Action
+statement other than diversified address integrity (`ExceptAddressIntegrity`) and no
+exceptional case of Sinsemilla.
 -/
 
 @[expose] public section
@@ -143,8 +154,8 @@ theorem action
   «[ivk] g_d_old / variable-base scalar mul / copy base_x» := h.ivkMulCells.«copy base_x»
   «[ivk] g_d_old / variable-base scalar mul / copy base_y» := h.ivkMulCells.«copy base_y»
   «[ivk] g_d_old / overflow check / overflow check / copy original alpha» := h.ivkMulCells.«copy original alpha».trans h.commitIvkCells.ivk.symm
-  «witness pk_d_old / x» := (congrArg (fun P => (coords P).1) h.pkdOld).trans h.ivkMulCells.«x_r #7».symm
-  «witness pk_d_old / y» := (congrArg (fun P => (coords P).2) h.pkdOld).trans h.ivkMulCells.«y_r #7».symm
+  «witness pk_d_old / x» := h.ivkMulCells.«x_r #7».symm
+  «witness pk_d_old / y» := h.ivkMulCells.«y_r #7».symm
   «g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0 / y(g_d) decomposition / y canonicity / copy y» := h.noteCommitOldCells.gd_y
   «g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0 / y(pk_d) decomposition / y canonicity / copy y» := h.noteCommitOldCells.pkd_y
   «g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0 / NoteCommit input g_d / gd_x» := h.noteCommitOldCells.gd_x
@@ -204,18 +215,16 @@ theorem decodes
   rcv := fun i => (cell_rcv _ _ i).trans (h.valueCommitCells.windows i i.isLt)
 
 /-- The cells satisfy the constraint that the circuit lacks: the base of the
-incomplete-addition rows of `[ivk] g_d_old` is `g_d_old`. The cells of `[ivk] g_d_old`
-hold the base in those rows, as an assignment that computes the multiplication does. -/
-theorem anchored
-    (h : Pieces params pub aux instances root ivk cmNew merklePath valueCommit nullifier
-      spendAuth commitIvk ivkMul noteCommitOld noteCommitNew) :
+incomplete-addition rows of `[ivk] g_d_old` is `g_d_old`, when the first of those rows
+holds it, as it does in an assignment that computes the multiplication. -/
+theorem anchored (anchoredMul : IvkMulAnchored aux.gdOld ivkMul) :
     (view
       (cells params pub aux root merklePath valueCommit nullifier spendAuth commitIvk ivkMul
         noteCommitOld noteCommitNew) instances).mulBase =
       (view
         (cells params pub aux root merklePath valueCommit nullifier spendAuth commitIvk ivkMul
           noteCommitOld noteCommitNew) instances).witness.gdOld :=
-  Prod.ext h.ivkMulCells.«x_p #1» h.ivkMulCells.«y_p #1»
+  Prod.ext anchoredMul.«x_p #1» anchoredMul.«y_p #1»
 
 end Assignment
 
@@ -231,10 +240,78 @@ theorem complete (params : Params) (consts : Constants params)
       Action c instances ∧ (view c instances).mulBase = (view c instances).witness.gdOld ∧
         (view c instances).Encodes pub ∧ (view c instances).Decodes aux := by
   obtain ⟨root, ivk, cmNew, merklePath, valueCommit, nullifier, spendAuth, commitIvk, ivkMul,
-      noteCommitOld, noteCommitNew, h⟩ :=
+      noteCommitOld, noteCommitNew, h, anchoredMul⟩ :=
     pieces_exist params consts order statement noExceptionalCase (publicRows pub)
   exact ⟨cells params pub aux root merklePath valueCommit nullifier spendAuth commitIvk ivkMul
-      noteCommitOld noteCommitNew, instances pub, action h (publicRows pub), anchored h,
+      noteCommitOld noteCommitNew, instances pub, action h (publicRows pub), anchored anchoredMul,
+    (publicRows pub).encodes _, decodes h⟩
+
+/-! ## The circuit without the constraint it lacks -/
+
+open Halo2.Gadgets.Ecc.Mul (scalar) in
+open Halo2.Gadgets.Ecc.Mul.InsecureUnanchored (flipped) in
+/-- The component `[ivk] g_d_old` is satisfiable for every scalar `ivk` and every base
+`gd` other than the identity that `q` annihilates, with `-gd` in the first row of the
+incomplete additions and the result `[flipped k + 2^254] gd` for `k = ivk + t_q`. -/
+theorem ivkMul_insecureUnanchored (ivk : Fp) {gd : Point} (hgd : gd ≠ 0) (order : q • gd = 0) :
+    ∃ n : Component.«ecc.mul».Cells Fp, Component.«ecc.mul».Constraints n ∧
+      IvkMulInterface ivk gd ((flipped (scalar ivk) + 2 ^ 254) • gd) n ∧
+      IvkMulAnchored (-gd) n := by
+  obtain ⟨c, hα, hb, hr, hg⟩ :=
+    Mul.InsecureUnanchored.complete rangeWords_fullRangeTable ivk hgd order
+  obtain ⟨w, hw⟩ := Mul.mulAdds_exists hg
+  have base := congrArg Mul.BaseCells.doubleP hb
+  have baseQ := congrArg Mul.BaseCells.doubleQ hb
+  have baseI := congrArg Mul.BaseCells.incomplete hb
+  have base1 := congrArg Mul.BaseCells.complete1 hb
+  have base2 := congrArg Mul.BaseCells.complete2 hb
+  have base3 := congrArg Mul.BaseCells.complete3 hb
+  have baseL := congrArg Mul.BaseCells.lsb hb
+  exact ⟨Ivk.mulAssignedCells c w, Ivk.mulAssigned_constraints hg hw,
+    { «copy original alpha» := hα
+      «x_p» := congrArg Prod.fst base
+      «y_p» := congrArg Prod.snd base
+      «x_q» := congrArg Prod.fst baseQ
+      «y_q» := congrArg Prod.snd baseQ
+      «Copy `base.y`» := congrArg Prod.snd base1
+      «x_p #127» := congrArg Prod.fst base1
+      «Copy `base.y` #1» := congrArg Prod.snd base2
+      «x_p #129» := congrArg Prod.fst base2
+      «Copy `base.y` #2» := congrArg Prod.snd base3
+      «x_p #131» := congrArg Prod.fst base3
+      «copy base_x» := congrArg Prod.fst baseL
+      «copy base_y» := congrArg Prod.snd baseL
+      «x_r #7» := congrArg Prod.fst hr
+      «y_r #7» := congrArg Prod.snd hr },
+    ⟨congrArg Prod.fst baseI, congrArg Prod.snd baseI⟩⟩
+
+open Halo2.Gadgets.Ecc.Mul (scalar) in
+open Halo2.Gadgets.Ecc.Mul.InsecureUnanchored (flipped) in
+/-- The circuit is satisfiable for every primary and auxiliary input that meet the
+conditions of the Action statement other than diversified address integrity and no
+exceptional case of Sinsemilla, and whose `pk_d_old` is `[flipped k + 2^254] g_d_old`
+for `k = ivk + t_q` and the `ivk` that `Commit^ivk` is: an assignment satisfies it, with
+public inputs that encode the primary input and witnesses that hold the auxiliary
+input. -/
+theorem complete_insecureUnanchored (params : Params) (consts : Constants params)
+    (order : ∀ P : Point, q • P = 0) (pub : PrimaryInput) (aux : AuxiliaryInput)
+    (statement : ExceptAddressIntegrity params pub aux)
+    (noExceptionalCase : NoExceptionalCase params pub aux) {ivk : Fp}
+    (hivk : commitIvk params aux.rivk (extract aux.ak) aux.nk = some ivk)
+    (hpkd : (aux.pkdOld : Point) = (flipped (scalar ivk) + 2 ^ 254) • (aux.gdOld : Point)) :
+    ∃ (c : Action.Cells Fp) (instances : Nat → Nat → Fp),
+      Action c instances ∧ (view c instances).Encodes pub ∧ (view c instances).Decodes aux := by
+  obtain ⟨root, ivk', cmNew, merklePath, valueCommit, nullifier, spendAuth, commitIvk, ivkMul,
+      noteCommitOld, noteCommitNew, h, -⟩ :=
+    pieces_of params consts order statement noExceptionalCase (P := fun _ => True)
+      (fun ivk' hivk' => by
+        obtain rfl : ivk' = ivk := Option.some.inj (hivk'.symm.trans hivk)
+        obtain ⟨n, holds, cells, -⟩ := ivkMul_insecureUnanchored ivk' aux.gdOld.2 (order _)
+        rw [← hpkd] at cells
+        exact ⟨n, holds, cells, trivial⟩)
+      (publicRows pub)
+  exact ⟨cells params pub aux root merklePath valueCommit nullifier spendAuth commitIvk ivkMul
+      noteCommitOld noteCommitNew, instances pub, action h (publicRows pub),
     (publicRows pub).encodes _, decodes h⟩
 
 end Orchard.Circuit.InsecurePreNu6_2

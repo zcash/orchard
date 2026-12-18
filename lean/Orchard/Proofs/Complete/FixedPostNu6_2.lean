@@ -78,11 +78,13 @@ def cells : Action.Cells Fp where
 variable {params pub aux root merklePath valueCommit nullifier spendAuth commitIvk ivkMul
   noteCommitOld noteCommitNew} {instances : ℕ → ℕ → Fp} {ivk : Fp} {cmNew : Point}
 
-/-- The cells satisfy the circuit, when the child namespaces are `Pieces` and the
-instance cells hold the encoding of the primary input. -/
+/-- The cells satisfy the circuit, when the child namespaces are `Pieces`, the first row
+of the incomplete additions of `[ivk] g_d_old` holds `g_d_old`, and the instance cells
+hold the encoding of the primary input. -/
 theorem action
     (h : Pieces params pub aux instances root ivk cmNew merklePath valueCommit nullifier
       spendAuth commitIvk ivkMul noteCommitOld noteCommitNew)
+    (anchoredMul : IvkMulAnchored aux.gdOld ivkMul)
     (rows : PublicRows pub instances) :
     Action
       (cells params pub aux root merklePath valueCommit nullifier spendAuth commitIvk ivkMul
@@ -131,8 +133,8 @@ theorem action
   «[ivk] g_d_old / variable-base scalar mul / y_p» := h.ivkMulCells.«y_p»
   «[ivk] g_d_old / variable-base scalar mul / x_q» := h.ivkMulCells.«x_q»
   «[ivk] g_d_old / variable-base scalar mul / y_q» := h.ivkMulCells.«y_q»
-  «[ivk] g_d_old / variable-base scalar mul / x_p #1» := h.ivkMulCells.«x_p #1»
-  «[ivk] g_d_old / variable-base scalar mul / y_p #1» := h.ivkMulCells.«y_p #1»
+  «[ivk] g_d_old / variable-base scalar mul / x_p #1» := anchoredMul.«x_p #1»
+  «[ivk] g_d_old / variable-base scalar mul / y_p #1» := anchoredMul.«y_p #1»
   «[ivk] g_d_old / variable-base scalar mul / Copy `base.y`» := h.ivkMulCells.«Copy `base.y`»
   «[ivk] g_d_old / variable-base scalar mul / x_p #127» := h.ivkMulCells.«x_p #127»
   «[ivk] g_d_old / variable-base scalar mul / Copy `base.y` #1» := h.ivkMulCells.«Copy `base.y` #1»
@@ -142,8 +144,8 @@ theorem action
   «[ivk] g_d_old / variable-base scalar mul / copy base_x» := h.ivkMulCells.«copy base_x»
   «[ivk] g_d_old / variable-base scalar mul / copy base_y» := h.ivkMulCells.«copy base_y»
   «[ivk] g_d_old / overflow check / overflow check / copy original alpha» := h.ivkMulCells.«copy original alpha».trans h.commitIvkCells.ivk.symm
-  «witness pk_d_old / x» := (congrArg (fun P => (coords P).1) h.pkdOld).trans h.ivkMulCells.«x_r #7».symm
-  «witness pk_d_old / y» := (congrArg (fun P => (coords P).2) h.pkdOld).trans h.ivkMulCells.«y_r #7».symm
+  «witness pk_d_old / x» := h.ivkMulCells.«x_r #7».symm
+  «witness pk_d_old / y» := h.ivkMulCells.«y_r #7».symm
   «g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0 / y(g_d) decomposition / y canonicity / copy y» := h.noteCommitOldCells.gd_y
   «g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0 / y(pk_d) decomposition / y canonicity / copy y» := h.noteCommitOldCells.pkd_y
   «g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0 / NoteCommit input g_d / gd_x» := h.noteCommitOldCells.gd_x
@@ -215,10 +217,10 @@ theorem complete (params : Params) (consts : Constants params)
     ∃ (c : Action.Cells Fp) (instances : Nat → Nat → Fp),
       Action c instances ∧ (view c instances).Encodes pub ∧ (view c instances).Decodes aux := by
   obtain ⟨root, ivk, cmNew, merklePath, valueCommit, nullifier, spendAuth, commitIvk, ivkMul,
-      noteCommitOld, noteCommitNew, h⟩ :=
+      noteCommitOld, noteCommitNew, h, anchoredMul⟩ :=
     pieces_exist params consts order statement noExceptionalCase (publicRows pub)
   exact ⟨cells params pub aux root merklePath valueCommit nullifier spendAuth commitIvk ivkMul
-      noteCommitOld noteCommitNew, instances pub, action h (publicRows pub),
+      noteCommitOld noteCommitNew, instances pub, action h anchoredMul (publicRows pub),
     (publicRows pub).encodes _, decodes h⟩
 
 end Orchard.Circuit.FixedPostNu6_2

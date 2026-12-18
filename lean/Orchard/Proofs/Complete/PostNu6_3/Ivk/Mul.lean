@@ -12,7 +12,9 @@ The converse of `Orchard/Proofs/Sound/PostNu6_3/Mul.lean`: cells that satisfy th
 gates of `Halo2.Gadgets.Ecc.Mul` make a component `ecc.mul`, and for every scalar and
 every base other than the identity that `q` annihilates, the component has cells that
 satisfy it, with the base in every group of base cells and the multiple of the base in
-the result cells (`ivkMul_complete`).
+the result cells (`ivkMul_complete`). `IvkMulInterface` is what the circuit reads of the
+component, and `IvkMulAnchored` what a circuit with `CircuitVersion::AnchoredBase` reads
+besides: the cells of the first row of the incomplete additions.
 
 `mulRegion` is the region `variable-base scalar mul` for the cells `c` of an instance
 of `mul`, each in the column and at the offset where `Config::assign` of
@@ -335,19 +337,19 @@ end Ivk
 
 /-! ## The interface of the component -/
 
-/-- What the cells of the component `[ivk] g_d_old` hold, for the scalar `ivk` and the
-base `gd`: the cell that the circuit copies the scalar into holds `ivk`, every cell
-that the circuit copies the base into holds a coordinate of `gd`, and the result cells
-hold the multiple of the base by the integer of the scalar. -/
-structure IvkMulInterface (ivk : Fp) (gd : Point) (n : Component.«ecc.mul».Cells Fp) : Prop where
+/-- What the cells of the component `[ivk] g_d_old` hold, for the scalar `ivk`, the
+base `gd`, and the result `R`: the cell that the circuit copies the scalar into holds
+`ivk`, every cell that the circuit copies the base into, but those of the first row of
+the incomplete additions (`IvkMulAnchored`), holds a coordinate of `gd`, and the result
+cells hold `R`. -/
+structure IvkMulInterface (ivk : Fp) (gd R : Point) (n : Component.«ecc.mul».Cells Fp) :
+    Prop where
   «copy original alpha» :
     Cell.«overflow check».«copy original alpha» n.«overflow check».«overflow check» = ivk
   «x_p» : Cell.«variable-base scalar mul».«x_p» n.«variable-base scalar mul» = (coords gd).1
   «y_p» : Cell.«variable-base scalar mul».«y_p» n.«variable-base scalar mul» = (coords gd).2
   «x_q» : Cell.«variable-base scalar mul».«x_q» n.«variable-base scalar mul» = (coords gd).1
   «y_q» : Cell.«variable-base scalar mul».«y_q» n.«variable-base scalar mul» = (coords gd).2
-  «x_p #1» : Cell.«variable-base scalar mul».«x_p #1» n.«variable-base scalar mul» = (coords gd).1
-  «y_p #1» : Cell.«variable-base scalar mul».«y_p #1» n.«variable-base scalar mul» = (coords gd).2
   «Copy `base.y`» :
     Cell.«variable-base scalar mul».«Copy `base.y`» n.«variable-base scalar mul» = (coords gd).2
   «x_p #127» :
@@ -364,18 +366,22 @@ structure IvkMulInterface (ivk : Fp) (gd : Point) (n : Component.«ecc.mul».Cel
     Cell.«variable-base scalar mul».«copy base_x» n.«variable-base scalar mul» = (coords gd).1
   «copy base_y» :
     Cell.«variable-base scalar mul».«copy base_y» n.«variable-base scalar mul» = (coords gd).2
-  «x_r #7» :
-    Cell.«variable-base scalar mul».«x_r #7» n.«variable-base scalar mul»
-      = (coords (ivk.val • gd)).1
-  «y_r #7» :
-    Cell.«variable-base scalar mul».«y_r #7» n.«variable-base scalar mul»
-      = (coords (ivk.val • gd)).2
+  «x_r #7» : Cell.«variable-base scalar mul».«x_r #7» n.«variable-base scalar mul» = (coords R).1
+  «y_r #7» : Cell.«variable-base scalar mul».«y_r #7» n.«variable-base scalar mul» = (coords R).2
+
+/-- The cells of the first row of the incomplete additions of the component
+`[ivk] g_d_old` hold the base `gd`. -/
+structure IvkMulAnchored (gd : Point) (n : Component.«ecc.mul».Cells Fp) : Prop where
+  «x_p #1» : Cell.«variable-base scalar mul».«x_p #1» n.«variable-base scalar mul» = (coords gd).1
+  «y_p #1» : Cell.«variable-base scalar mul».«y_p #1» n.«variable-base scalar mul» = (coords gd).2
 
 /-- The component `[ivk] g_d_old` is satisfiable for every scalar `ivk` and every base
-`gd` other than the identity that `q` annihilates. -/
+`gd` other than the identity that `q` annihilates, with the multiple of the base by
+the integer of the scalar in the result cells and the base in the first row of the
+incomplete additions. -/
 theorem ivkMul_complete (ivk : Fp) {gd : Point} (hgd : gd ≠ 0) (order : q • gd = 0) :
-    ∃ n : Component.«ecc.mul».Cells Fp,
-      Component.«ecc.mul».Constraints n ∧ IvkMulInterface ivk gd n := by
+    ∃ n : Component.«ecc.mul».Cells Fp, Component.«ecc.mul».Constraints n ∧
+      IvkMulInterface ivk gd (ivk.val • gd) n ∧ IvkMulAnchored gd n := by
   obtain ⟨c, hα, hb, hr, hg⟩ := Mul.complete rangeWords_fullRangeTable ivk hgd order
   obtain ⟨w, hw⟩ := mulAdds_exists hg
   have b := Ivk.mulRegion_base (w := w) hb
@@ -385,8 +391,6 @@ theorem ivkMul_complete (ivk : Fp) {gd : Point} (hgd : gd ≠ 0) (order : q • 
       «y_p» := b.«y_p»
       «x_q» := b.«x_q»
       «y_q» := b.«y_q»
-      «x_p #1» := b.«x_p #1»
-      «y_p #1» := b.«y_p #1»
       «Copy `base.y`» := b.«Copy `base.y`»
       «x_p #127» := b.«x_p #127»
       «Copy `base.y` #1» := b.«Copy `base.y` #1»
@@ -396,6 +400,7 @@ theorem ivkMul_complete (ivk : Fp) {gd : Point} (hgd : gd ≠ 0) (order : q • 
       «copy base_x» := b.«copy base_x»
       «copy base_y» := b.«copy base_y»
       «x_r #7» := congrArg Prod.fst hr
-      «y_r #7» := congrArg Prod.snd hr }⟩
+      «y_r #7» := congrArg Prod.snd hr },
+    ⟨b.«x_p #1», b.«y_p #1»⟩⟩
 
 end Orchard.Circuit.PostNu6_3

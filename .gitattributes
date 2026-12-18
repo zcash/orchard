@@ -14,6 +14,7 @@ lean/Orchard/Proofs/Generators/*.lean linguist-generated=true
 lean/Orchard/Proofs/InsecurePreNu6_2/** linguist-generated=true
 lean/Orchard/Proofs/InsecurePreNu6_2/View.lean linguist-generated=false
 lean/Orchard/Proofs/InsecurePreNu6_2/Inhabitant.lean linguist-generated=false
+lean/Orchard/Proofs/InsecurePreNu6_2/Counterexample.lean linguist-generated=false
 lean/Orchard/Proofs/Sound/InsecurePreNu6_2/** linguist-generated=true
 lean/Orchard/Proofs/Complete/InsecurePreNu6_2/** linguist-generated=true
 lean/Orchard/Proofs/PostNu6_3/** linguist-generated=true

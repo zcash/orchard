@@ -15,10 +15,12 @@ from NU6.2 (`Orchard/Proofs/FixedPostNu6_2.lean`): the Action statement
 `Orchard.Spec.ActionStatement`, the declared values `view` of an assignment, the
 relations `View.Encodes` and `View.Decodes`, and the generators `generators`.
 
-The circuit was meant to establish the same statement as the circuit from NU6.2.
+The circuit does not establish the same statement as the circuit from NU6.2.
 Variable-base multiplication computes `[ivk] g_d_old` only if the base that its
 incomplete-addition rows add is `g_d_old`, and this circuit does not constrain those
-cells. The constraint that NU6.2 added is therefore a hypothesis here.
+cells: `not_sound` of `Orchard/Proofs/InsecurePreNu6_2/Counterexample.lean` gives an
+input that it accepts and the statement does not. Its soundness theorem therefore takes
+the constraint that NU6.2 added as a hypothesis.
 
 - `Accepts pub aux`: some assignment satisfies the circuit, with public inputs that
   encode `pub` and witnesses that hold `aux`. `AcceptsAnchored pub aux`: the
@@ -33,6 +35,14 @@ cells. The constraint that NU6.2 added is therefore a hypothesis here.
   proves. It takes no hypothesis that the other versions do not, and concludes
   `AcceptsAnchored`, which implies `Accepts` (`AcceptsAnchored.accepts`). The proof is
   `Orchard/Proofs/Complete/InsecurePreNu6_2.lean`.
+- Without the missing constraint: `Accepts.of_insecureUnanchored`. The circuit
+  accepts every primary and auxiliary input that meet the conditions of the statement
+  other than diversified address integrity (`ExceptAddressIntegrity`) and no
+  exceptional case of Sinsemilla, and whose `pk_d_old` is `[flipped k + 2^254] g_d_old` for
+  `k = ivk + t_q`: the incomplete additions then add `-g_d_old`. That point is not
+  `[ivk] g_d_old` in general, and `Orchard/Proofs/InsecurePreNu6_2/Counterexample.lean`
+  gives an input for which it is not, which the circuit accepts and the statement does
+  not.
 -/
 
 @[expose] public section
@@ -112,6 +122,22 @@ theorem AcceptsAnchored.of_statement {pub : PrimaryInput} {aux : AuxiliaryInput}
     AcceptsAnchored pub aux :=
   action_complete pub aux h noExceptionalCase
 
+/-! ## Without the constraint the circuit lacks -/
+
+open Halo2.Gadgets.Ecc.Mul (scalar) in
+open Halo2.Gadgets.Ecc.Mul.InsecureUnanchored (flipped) in
+/-- A primary and an auxiliary input that meet the conditions of the Action statement
+other than diversified address integrity and no exceptional case of Sinsemilla, and
+whose `pk_d_old` is `[flipped k + 2^254] g_d_old` for `k = ivk + t_q` and the `ivk`
+that `Commit^ivk` is, are accepted by the circuit. -/
+theorem Accepts.of_insecureUnanchored {pub : PrimaryInput} {aux : AuxiliaryInput}
+    (h : ExceptAddressIntegrity generators pub aux)
+    (noExceptionalCase : NoExceptionalCase generators pub aux) {ivk : Fp}
+    (hivk : commitIvk generators aux.rivk (Ecc.extract aux.ak) aux.nk = some ivk)
+    (hpkd : (aux.pkdOld : Point) = (flipped (scalar ivk) + 2 ^ 254) • (aux.gdOld : Point)) :
+    Accepts pub aux :=
+  complete_insecureUnanchored generators constants q_nsmul pub aux h noExceptionalCase hivk hpkd
+
 /-! ## The axioms the theorems depend on -/
 
 open Halo2.Proofs in
@@ -121,6 +147,7 @@ assert_axioms
   Orchard.Circuit.InsecurePreNu6_2.action_complete
   Orchard.Circuit.InsecurePreNu6_2.AcceptsAnchored.of_statement
   Orchard.Circuit.InsecurePreNu6_2.AcceptsAnchored.accepts
+  Orchard.Circuit.InsecurePreNu6_2.Accepts.of_insecureUnanchored
   Orchard.Circuit.InsecurePreNu6_2.constants
 
 end Orchard.Circuit.InsecurePreNu6_2
