@@ -32,6 +32,10 @@
 //! Set the `ORCHARD_LEAN_RECOVERY_*_OUT` variable of a driver to write its fixture. Without it
 //! the driver still runs the capture and its assertions.
 //!
+//! The key is too large for a fixture: the fixtures carry its digests. The key driver writes the
+//! key itself, as a file that holds what those digests hash, for a model that verifies with it.
+//! The file is several hundred megabytes, and is generated rather than committed.
+//!
 //! ```text
 //! ORCHARD_LEAN_RECOVERY_FIXTURE_OUT=Fixture.lean \
 //!   cargo test --release --locked --lib --features recovery-fingerprint \
@@ -484,6 +488,34 @@ fn recovery_fingerprint_capture_rejected_opening() {
         "ORCHARD_LEAN_RECOVERY_REJECTED_OPENING_FIXTURE_OUT",
         &fixture,
     );
+}
+
+/// The key as a file that holds what its two digests hash, so that a model can load the key and
+/// check it against the digests in the fixtures.
+///
+/// ```text
+/// ORCHARD_HINOKI_RECOVERY_KEY_OUT=recovery.key \
+///   cargo test --release --locked --lib --features recovery-fingerprint \
+///   circuit::recovery::fingerprint::recovery_fingerprint_key
+/// ```
+#[test]
+fn recovery_fingerprint_key() {
+    let (key, _, _) = stored_case();
+    let file = key.export_key();
+    let rest = file
+        .strip_prefix(halo2_proofs::plonk::hinoki::fingerprint::KEY_FILE_MAGIC)
+        .expect("the magic of a key file");
+    let (len, rest) = rest.split_at(8);
+    let key_input = &rest[..u64::from_le_bytes(len.try_into().unwrap()) as usize];
+    // The key's input hashes to the digest that the circuit description pins.
+    let pinned = include_bytes!("../../circuit_data/circuit_description_ironwood_recovery");
+    assert_eq!(
+        &blake3::derive_key("zcash/halo2-hinoki/key/v1", key_input),
+        pinned
+    );
+    if let Some(path) = std::env::var_os("ORCHARD_HINOKI_RECOVERY_KEY_OUT") {
+        fs::write(&path, &file).expect("write the key file");
+    }
 }
 
 /// Each exporter refuses a run of the other kind, so a fixture cannot claim the wrong mode.
