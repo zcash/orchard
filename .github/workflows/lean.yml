@@ -1,0 +1,51 @@
+name: Lean proofs
+
+# Checks that the files under `lean/Orchard/Circuit` are what the Action circuits
+# render to, that the modules generated from them are current, and that the proofs of
+# soundness and completeness hold of them.
+
+on:
+  pull_request:
+  push:
+    branches: main
+
+permissions:
+  contents: read
+
+jobs:
+  transcriptions:
+    name: Verify the transcriptions of the Action circuits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Fails, naming the files, if a transcription is not what its circuit renders to.
+      - name: Verify the transcriptions are current
+        run: cargo run --locked --release --features circuit --example transcribe_action_circuit -- --check
+
+  build:
+    name: Build the Lean proofs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Needs only the Python standard library. Fails, naming the check, if a generated
+      # or replayed module is not what its script writes.
+      - name: Verify the generated and replayed modules are current
+        run: python3 lean/scripts/check.py
+      # Installs the toolchain pinned in `lean/lean-toolchain`, fetches the halo2 Lean
+      # library and Mathlib's compiled files, and runs `lake build --wfail`, which fails
+      # on any warning, such as the one a `sorry` raises.
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          lake-package-directory: lean
+          use-mathlib-cache: true
+          build: true
+          build-args: --wfail
+          test: false
+          lint: false
+      - name: Verify the proofs use no placeholder
+        working-directory: lean
+        run: "! grep -rnE '\\bsorry\\b|\\badmit\\b|\\bnative_decide\\b|^\\s*(@\\[[^]]*\\]\\s*)*((private|protected|noncomputable|unsafe|partial)\\s+)*axiom\\b' Orchard"
