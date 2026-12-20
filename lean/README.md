@@ -6,6 +6,7 @@ specification to the circuits this crate proves and verifies.
 | Path | What it is |
 | --- | --- |
 | `Orchard/Spec/Action.lean` | The Action statement, as the protocol specification gives it. |
+| `Orchard/Spec/RehashedTree.lean` | The BLAKE3 hashes of the rehashed commitment tree, `rehashLeaf` and `rehashNode`. |
 | `Orchard/Spec/IronwoodJoinSplit.lean` | The IronwoodJoinSplit statement, as the [pqzcash page](https://github.com/zcash/pqzcash/blob/main/ragu-pcs/statement-ironwood-joinsplit.md) gives it. |
 | `Orchard/Circuit/<version>.lean` | The transcription of the circuit that `Circuit::synthesize` builds for one `OrchardCircuitVersion`. Generated. |
 | `Orchard/Circuit/IronwoodRecovery/Arithmetic.lean` | The transcription of the arithmetic circuit of the IronwoodJoinSplit proof, which recovers ZIP 2005 notes. Generated. |
@@ -414,6 +415,16 @@ gates state, and have no `Gates`.
   that RFC 7693 specifies is not proved: the library checks it against three hashes,
   one of them of the RFC, with `#guard`, which compiled code evaluates and the kernel
   does not.
+- The hashes of the rehashed commitment tree are `rehashLeaf` and `rehashNode` of
+  `Orchard/Spec/RehashedTree.lean`, which are specified from
+  `src/circuit/recovery/tree.rs`: the page of the statement leaves them open. They are
+  BLAKE3 in its key derivation mode, as `Blake3.deriveKey` of the halo2 Lean library
+  defines it, and that it is the function of the BLAKE3 paper is not proved: the
+  library checks it against test vectors of the reference implementation with
+  `#guard`. That `rehashLeaf` and `rehashNode` are what `leaf_digest` and `parent` of
+  the Rust compute is not proved either: `#guard`s of the module check nine hashes, and
+  the test `leaf_and_node_digests_are_those_of_the_lean_specification` of `tree.rs`
+  asserts the same nine of the Rust. The kernel evaluates none of these checks.
 - The theorems are about `generators` (`Orchard/Proofs/Generators.lean`): the
   points whose coordinates `src/constants` has for the fixed bases and the starting
   points of the Sinsemilla hashes, and the points whose coordinates the lookup table
