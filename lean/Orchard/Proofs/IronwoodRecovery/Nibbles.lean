@@ -1,7 +1,7 @@
 module
 
 public import Halo2.Gadgets.Sinsemilla.HashToPoint.Words
-public import Halo2.Gadgets.Utilities.Sound
+public import Halo2.Gadgets.Utilities.Lemmas
 public import Orchard.Proofs.IronwoodRecovery.View
 
 /-!

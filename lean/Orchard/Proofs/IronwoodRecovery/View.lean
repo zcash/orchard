@@ -1,6 +1,6 @@
 module
 
-public import Halo2.Gadgets.Utilities.Reduction
+public import Halo2.Gadgets.Utilities.Reduction.Lemmas
 public import Halo2.Gadgets.Utilities.Assignment
 public import Orchard.Circuit.IronwoodRecovery.Arithmetic
 public import Orchard.Spec.IronwoodJoinSplit
@@ -19,8 +19,9 @@ What the theorems about the whole circuit are stated over.
 - `Blake2bBindings` and `Membership` are the two relations that the binary circuit of
   the Hinoki proof constrains, and that the transcription does not state: each BLAKE2b-512
   hash, and the membership of each input in the rehashed tree. Each is stated over the
-  cells that the binary circuit binds, and both are hypotheses of every theorem about the
-  whole circuit.
+  cells that the binary circuit binds. The theorems about the arithmetic circuit take
+  both as hypotheses, and the binary circuit holds of some bits exactly when both hold
+  (`binary_sound`, `binary_complete`).
 
 ## The encodings
 
