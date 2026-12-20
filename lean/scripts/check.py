@@ -17,7 +17,11 @@ exits with status 1 if any of them fails, after running them all:
 - `reduction_gen.py`, `blake2b_gen.py`, and `complete_curve_gen.py`, for
   `IronwoodRecovery`: the regions of the reduction chip, the wiring of the BLAKE2b
   regions, and the regions, the window tables, and the certificates of the
-  complete-curve chip are what the transcription of that circuit renders to; and
+  complete-curve chip are what the transcription of that circuit renders to;
+- `binary_leaves_gen.py`, `binary_hashes_gen.py`, `binary_calls_gen.py`, and
+  `binary_complete_gen.py`, in that order: the relations, the soundness proofs, and the
+  completeness proofs of the templates of the binary circuit are what its transcription
+  renders to;
 - the table scripts: the window tables under `Orchard/Proofs/Gadgets/MulFixed/` are what
   the transcriptions fix; and
 - `generators_gen.py`: the certificates and the coordinates under
@@ -56,6 +60,10 @@ def commands():
     yield ["reduction_gen.py", "--check", "IronwoodRecovery"]
     yield ["blake2b_gen.py", "--check", "IronwoodRecovery"]
     yield ["complete_curve_gen.py", "--check", "IronwoodRecovery"]
+    yield ["binary_leaves_gen.py", "--check"]
+    yield ["binary_hashes_gen.py", "--check"]
+    yield ["binary_calls_gen.py", "--check"]
+    yield ["binary_complete_gen.py", "--check"]
     yield ["mulfixed_gen_table.py", "--check", "spend-auth", "spendAuthGTable",
            "the spend authorization base `𝒢^Orchard`", TABLES + "SpendAuthG.lean"]
     yield ["mulfixed_base_field_gen_table.py", "--check", "FixedPostNu6_2", "nullifierKTable",

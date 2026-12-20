@@ -14,6 +14,9 @@ public import Orchard.Proofs.FixedPostNu6_2
 public import Orchard.Proofs.PostNu6_3
 public import Orchard.Proofs.IronwoodRecovery
 public import Orchard.Proofs.IronwoodRecovery.BinaryInputs
+public import Orchard.Proofs.IronwoodRecovery.Binary.Rel
+public import Orchard.Proofs.Sound.IronwoodRecovery.Binary
+public import Orchard.Proofs.Complete.IronwoodRecovery.Binary
 public import Orchard.Proofs.Sound.IronwoodRecovery.Mul
 public import Orchard.Proofs.Sound.IronwoodRecovery.Poseidon
 public import Orchard.Proofs.Sound.IronwoodRecovery.Mux

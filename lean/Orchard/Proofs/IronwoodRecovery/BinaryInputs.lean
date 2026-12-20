@@ -13,10 +13,11 @@ second. Each holds the levels `level #0` to `level #31`, from the leaf up, and l
 takes the sibling at that level as its `sibling` and bit `k` of the position as its
 `position bit`, which is the order in which `Orchard.Spec.rehashedRoot` reads them.
 
-- `paths` and `positions` read them from the witness of the binary circuit.
-- `BinaryRelations` is what the binary circuit constrains of an assignment of the
-  arithmetic circuit, over those paths and positions, and is a hypothesis of every
-  theorem about the whole circuit.
+`paths` and `positions` read them from the witness of the binary circuit. They are the
+paths and the positions of which the binary circuit constrains `Membership`
+(`binary_sound`, `Orchard/Proofs/Sound/IronwoodRecovery/Binary.lean`), and the binary
+circuit is satisfiable with any paths and positions of which `Membership` holds
+(`binary_complete`, `Orchard/Proofs/Complete/IronwoodRecovery/Binary.lean`).
 
 A sibling is eight words, the low word first, of 32 bits each, the low bit first: the bits
 of the 32 bytes of the hash in order, each byte the low bit first. A `MerkleRehash` is the
@@ -193,29 +194,5 @@ def positions (c : Arithmetic.Circuit.Cells Fp) (slot derived : ℕ → Bool) :
     Vector (Fin (2 ^ 32)) 2 :=
   #v[(binaryWitness c slot derived).«membership_old_1».position,
     (binaryWitness c slot derived).«membership_old_2».position]
-
-/-- What the binary circuit constrains of an assignment of the arithmetic circuit, with
-the rehashed tree of `params`:
-
-- `sound`: of every assignment of the whole circuit, the digest words of each BLAKE2b-512
-  call are the hash of its input nibbles (`Blake2bBindings`), and the root cells of each
-  input are the root of the path and the position that the binary circuit takes
-  (`Membership`); and
-- `complete`: for every assignment of the arithmetic circuit of which both relations hold,
-  with some paths and positions, some bits satisfy the binary circuit, which takes those
-  paths and positions.
-
-The binary circuit computes the hashes of the rehashed tree with BLAKE3, so the relations
-hold only with the parameters whose `rehashLeaf` and `rehashNode` are those hashes. -/
-structure BinaryRelations (params : JoinSplitParams) : Prop where
-  sound {c : Arithmetic.Circuit.Cells Fp} {instances : ℕ → ℕ → Fp} {slot derived : ℕ → Bool} :
-    IronwoodJoinSplit c instances slot derived →
-      Blake2bBindings c ∧ Membership params c (paths c slot derived) (positions c slot derived)
-  complete {c : Arithmetic.Circuit.Cells Fp} {instances : ℕ → ℕ → Fp}
-      {path : Vector (Vector MerkleRehash 32) 2} {pos : Vector (Fin (2 ^ 32)) 2} :
-    Arithmetic.Circuit c instances → Blake2bBindings c → Membership params c path pos →
-      ∃ slot derived : ℕ → Bool,
-        Binary.Circuit slot derived (Arithmetic.Circuit.binaryBound c)
-          ∧ paths c slot derived = path ∧ positions c slot derived = pos
 
 end Orchard.Circuit.IronwoodRecovery

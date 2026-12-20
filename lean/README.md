@@ -13,7 +13,7 @@ specification to the circuits this crate proves and verifies.
 | `Orchard/Circuit/IronwoodRecovery/Binary.lean` | The transcription of the binary circuit of the IronwoodJoinSplit proof: the BLAKE3 path of each note and the BLAKE2b-512 hashes. Generated. |
 | `Orchard/Circuit/IronwoodRecovery.lean` | The IronwoodJoinSplit circuit: the arithmetic circuit and the binary circuit of its proof, together. Generated. |
 | `Orchard/Proofs/IronwoodRecovery.lean` | Soundness and completeness of the IronwoodJoinSplit circuit for the IronwoodJoinSplit statement. |
-| `Orchard/Proofs/IronwoodRecovery/` | What both directions share: the declared values of an assignment and the relations of the binary circuit (`View.lean`); the paths and the positions that the binary circuit takes, and what it constrains (`BinaryInputs.lean`); the hashes that the statement names of them (`HashBindings.lean`); the wiring of the BLAKE2b regions (`Blake2b.lean`, and the generated `Blake2b/Regions.lean`); that, of an assignment that satisfies the circuit, the binary circuit binds the cells of the BLAKE2b calls exactly when the digests are those hashes (`Hashes.lean`, `Bindings.lean`); byte sequences from nibbles (`Nibbles.lean`); the bits of the encoding of a note (`NoteBits.lean`); the cells of the reduction and complete-curve chips by role (`Cells.lean`), and the regions of the complete-curve chip by number (the generated `CompleteCurveRegions.lean`); what the proofs need of the constants (`Constants.lean`); that the constants are those of the generators (`Generators.lean`); and the tables. |
+| `Orchard/Proofs/IronwoodRecovery/` | What both directions share: the declared values of an assignment and the relations of the binary circuit (`View.lean`); the paths and the positions that the binary circuit takes (`BinaryInputs.lean`); what the proofs about the binary circuit share (`Binary/`, see "The proofs about the binary circuit"); the hashes that the statement names of them (`HashBindings.lean`); the wiring of the BLAKE2b regions (`Blake2b.lean`, and the generated `Blake2b/Regions.lean`); that, of an assignment that satisfies the circuit, the binary circuit binds the cells of the BLAKE2b calls exactly when the digests are those hashes (`Hashes.lean`, `Bindings.lean`); byte sequences from nibbles (`Nibbles.lean`); the bits of the encoding of a note (`NoteBits.lean`); the cells of the reduction and complete-curve chips by role (`Cells.lean`), and the regions of the complete-curve chip by number (the generated `CompleteCurveRegions.lean`); what the proofs need of the constants (`Constants.lean`); that the constants are those of the generators (`Generators.lean`); and the tables. |
 | `Orchard/Proofs/Sound/IronwoodRecovery/` | The soundness proof: each component read as a contract of the halo2 Lean library, then each namespace of the circuit. |
 | `Orchard/Proofs/Complete/IronwoodRecovery.lean`, `Orchard/Proofs/Complete/IronwoodRecovery/` | The completeness proof: the cells of each namespace from the values they are made of, and those values for an honest prover. |
 | `Orchard/Proofs/<version>.lean` | Soundness and completeness of one circuit version for the Action statement: the soundness theorem, and the completeness theorem. |
@@ -115,8 +115,7 @@ an assignment that satisfies the circuit: `Inhabitant.accepts` of
 `Orchard/Proofs/IronwoodRecovery.lean` proves both directions for the
 IronwoodJoinSplit circuit, `IronwoodJoinSplit c instances slot derived`, and
 `Orchard.Spec.JoinSplitStatement`, with no `sorry` and no axioms beyond those listed
-under "What is assumed", and with one hypothesis about the binary circuit,
-`BinaryRelations`:
+under "What is assumed":
 
 > The circuit accepts a primary and an auxiliary input exactly when they satisfy the
 > IronwoodJoinSplit statement.
@@ -124,12 +123,14 @@ under "What is assumed", and with one hypothesis about the binary circuit,
 This is `accepts_iff`, from `Accepts.statement` (soundness) and `Accepts.of_statement`
 (completeness). As for the Action circuits, `joinSplit_sound` is soundness from an
 assignment, and `joinSplit_complete` proves the proposition `JoinSplitComplete`. The
-theorems are of the `Orchard.Spec.JoinSplitParams` whose generators are `generators`,
-with any hashes of the rehashed commitment tree of which `BinaryRelations` holds.
-Completeness takes no hypothesis on the inputs: the statement already says that each
-commitment is not `⊥`, which is when no incomplete addition of its Sinsemilla hash meets
-an exceptional case, and no incomplete addition of a fixed-base multiplication of this
-circuit meets one (`Multiply.incomplete_operands` of the halo2 Lean library).
+theorems are of `parameters` (`Orchard/Proofs/IronwoodRecovery/Generators.lean`): the
+generators `generators`, and the BLAKE3 hashes of the rehashed commitment tree that the
+binary circuit computes, `Orchard.Spec.rehashLeaf` and `Orchard.Spec.rehashNode`
+(`Orchard/Spec/RehashedTree.lean`). Completeness takes no hypothesis on the inputs:
+the statement already says that each commitment is not `⊥`, which is when no incomplete
+addition of its Sinsemilla hash meets an exceptional case, and no incomplete addition of
+a fixed-base multiplication of this circuit meets one (`Multiply.incomplete_operands`
+of the halo2 Lean library).
 
 `joinSplit_sound` states soundness without naming an auxiliary input: the witnesses of
 every assignment that satisfies the circuit hold an auxiliary input that satisfies the
@@ -146,12 +147,8 @@ its `sibling`, and bit `k` of the position as its `position bit`.
 input cells encode `pub` and its declared witnesses hold `aux`, and that the binary
 circuit takes the paths and the positions of `aux`.
 
-The proofs read the arithmetic circuit. Of the binary circuit they take
-`BinaryRelations params` as a hypothesis
-(`Orchard/Proofs/IronwoodRecovery/BinaryInputs.lean`): that, of an assignment that
-satisfies the arithmetic circuit, the binary circuit holds of some bits with some paths
-and positions exactly when two relations hold of the cells that it binds, with those
-paths and positions:
+The proofs read both circuits, and meet at two relations among the cells of the
+arithmetic circuit that the binary circuit binds:
 
 - `Blake2bBindings`: for each BLAKE2b-512 call, the cells of its message are nibbles,
   the cells of its digest region are 64-bit words, and the words are the hash of the
@@ -159,14 +156,26 @@ paths and positions:
 - `Membership`: the root cells of each input are the root of a path, from the leaf of
   the cells of its `cm_x` and `ρ`, in the rehashed commitment tree.
 
-Both are defined in `Orchard/Proofs/IronwoodRecovery/View.lean`. Soundness takes
-them of the assignment from `BinaryRelations`, and completeness proves them of the
-assignment of an honest prover, of which `BinaryRelations` gives the bits of the binary
-circuit. The binary circuit computes the hashes of the rehashed tree with BLAKE3, so
-`BinaryRelations` holds only with the parameters whose `rehashLeaf` and `rehashNode` are
-those hashes. That the cells of each call hold the message that the statement names
-(the nibbles of a seed, the constant nibbles of a tag, and the nibbles that a gate packs
-into each word of an encoding) is proved from the constraints of the circuit
+Both are defined in `Orchard/Proofs/IronwoodRecovery/View.lean`. The binary circuit
+holds of some bits exactly when both hold, with the paths and the positions that it
+takes:
+
+- `binary_sound` (`Orchard/Proofs/Sound/IronwoodRecovery/Binary.lean`): the constraints
+  of the binary circuit, over the cells that it binds, make both relations hold.
+- `binary_complete` (`Orchard/Proofs/Complete/IronwoodRecovery/Binary.lean`): where both
+  hold, with any paths and positions, some bits satisfy the binary circuit, and the
+  circuit takes those paths and positions. The bits are those of an honest prover: the
+  nibbles of each message, the bits of the cells of `cm_x` and `ρ`, each sibling, each bit
+  of the position, and what the circuit computes from them.
+
+Both are proved from the transcription of the binary circuit, template by template
+(see "The proofs about the binary circuit"), and neither has a hypothesis about the
+arithmetic circuit. Soundness of the whole circuit takes the two relations from
+`binary_sound`, and completeness proves them of the assignment of an honest prover and
+takes the bits of the binary circuit from `binary_complete`.
+That the cells of each call hold the message that the statement names (the nibbles of a
+seed, the constant nibbles of a tag, and the nibbles that a gate packs into each word of
+an encoding) is proved from the constraints of the circuit
 (`Orchard/Proofs/IronwoodRecovery/Hashes.lean`). Over an assignment that satisfies the
 circuit, `Blake2bBindings` is then equivalent to the digests being the hashes of the
 messages that the statement names (`bindings_iff`,
@@ -183,9 +192,11 @@ hold at most one auxiliary input with given paths and positions
 Nothing here decides whether a circuit accepts a pair of inputs that satisfies the
 Action statement and meets an exceptional case of Sinsemilla.
 
-Nothing here is proved from the transcription of the binary circuit of the Hinoki
-proof: that it constrains `Blake2bBindings` and `Membership` is taken from its
-description.
+Of the two layouts of the IronwoodJoinSplit circuit, only the one of the Hinoki proof
+is transcribed, which leaves its BLAKE2b compressions to the binary circuit. Nothing
+here is proved about the layout that constrains them in the arithmetic circuit
+(`transcribe_recovery_circuit(false)`), or about the Hinoki proof system (see "What is
+assumed").
 
 ## The layout of the proofs
 
@@ -328,6 +339,30 @@ satisfies the constraint the circuit lacks (`anchored`), and that without it the
 circuit accepts inputs whose `pk_d_old` is not `[ivk] g_d_old`
 (`complete_insecureUnanchored`), and `Orchard/Proofs/Complete/PostNu6_3.lean` builds
 the region of the cross-address checks and the instance cell of `disableCrossAddress`.
+
+### The proofs about the binary circuit
+
+The binary circuit is stated as templates (see "The binary circuit"), and the proofs
+about it are per template: a theorem about a template is proved once, from the theorems
+about the templates that it uses, and holds at every place where the circuit uses the
+template. The modules are in three places, and all but the ones named as hand-written
+are generated. No module of the soundness proofs imports a module of the completeness
+proofs, and none of the completeness proofs imports one of the soundness proofs: what
+both need is in the shared modules, and the two meet in
+`Orchard/Proofs/IronwoodRecovery.lean`.
+
+| Path | What it holds |
+| --- | --- |
+| `Orchard/Proofs/IronwoodRecovery/Binary/Rel.lean`, `Rel/` | For every template, `Segment.«T».Rel`, the relations among the bits of its inputs that hold wherever the circuit uses it, and what the words of each of its constraints are; and, for an `add three` that is carry gates and an `add`, and for the templates `mix`, `BLAKE2b round`, `BLAKE3 round`, `BLAKE2b compression`, `BLAKE3 derive-key block`, and `BLAKE2b-512`, `Segment.«T».of_parts`: its outputs are the function of `Halo2.Gadgets.Blake2b.Words` or `Halo2.Gadgets.Blake3.Words` of its inputs, where the outputs of each child are the function of the inputs of the child. The other templates with children, `prf_expand_*`, `leaf`, `level`, `membership_old_*`, and `circuit`, have no `of_parts`: a lemma of `Calls.lean` or `Tree.lean` is what each computes from what its children compute. Both directions use them. |
+| `Orchard/Proofs/IronwoodRecovery/Binary/Bound.lean` | That the cells that the arithmetic circuit passes to each `prf_expand_*` are the rows of the two columns of its BLAKE2b-512 call. |
+| `Orchard/Proofs/IronwoodRecovery/Binary/Calls.lean`, `Tree.lean` | Hand-written: a BLAKE2b-512 call and a path of the rehashed tree, over words, with what the templates `prf_expand_*`, `leaf`, `order the children`, `level`, and `membership_old_*` compute from what their children compute. |
+| `Orchard/Proofs/Sound/IronwoodRecovery/Binary.lean` | Hand-written: `binary_sound`. |
+| `Orchard/Proofs/Sound/IronwoodRecovery/Binary/` | `Segment.«T».sound`: the constraints of a template make its outputs the function of `Halo2.Gadgets.Blake2b.Words` or `Halo2.Gadgets.Blake3.Words` of its inputs. For a template that has `of_parts`, it is `of_parts` of `sound` of each child, and for `prf_expand_*`, `level`, and `membership_old_*` it is a lemma of `Calls.lean` or `Tree.lean` of `sound` of each child. `Leaves/` has the adders, `Hashes/` the templates from `mix` to a BLAKE2b compression and a BLAKE3 block, and `Calls/` the templates from `BLAKE2b-512` to `circuit`. `Leaf.lean`, for `leaf` and `order the children`, is hand-written. |
+| `Orchard/Proofs/Complete/IronwoodRecovery/Binary.lean` | Hand-written: `binary_complete`. |
+| `Orchard/Proofs/Complete/IronwoodRecovery/Binary/` | For every template, `Segment.«T».fill`, the bits of an honest prover from the inputs of the template; `complete`, that a segment whose bits are those satisfies the constraints of the template; and `out`, what its outputs then are: for an adder, what `fill` put in the slots and the derived forms of the sum, and for a template that has `of_parts`, `of_parts` of `out` of each child. `Hashes/` has the templates from the adders to a BLAKE2b compression and a BLAKE3 block, and `Calls/` the templates from `BLAKE2b-512` to `circuit`. `Leaf.lean`, for `leaf` and `order the children`, and `Honest.lean`, the bits that the cells of an assignment give, are hand-written. |
+
+The halo2 Lean library has what these use of bits, words, and the two hash functions
+(`Halo2/Proofs/Binary/`, and `Halo2/Gadgets/Blake2b/` and `Halo2/Gadgets/Blake3/`).
 
 ### How a gadget of Orchard is stated
 
@@ -624,10 +659,12 @@ output ends in `_1` or `_2`, as the statement counts.
 | `PublicInputs` | `anchor_low`, `anchor_high`, `nf_old`, `cmx`, `sighash_low`, `sighash_high`, and `v_net`. |
 
 The two layouts declare the same values, with the same names and types. They differ
-in the cells of the regions that hash, and in the numbers of the columns. So state
-what a hash region establishes over the declared values, once for each layout: as a
-hypothesis for the layout that this module transcribes, and as a theorem for the
-other. A proof that reads such a region only through that statement holds of both.
+in the cells of the regions that hash, and in the numbers of the columns. `HashBindings`
+(`Orchard/Proofs/IronwoodRecovery/HashBindings.lean`) states what the hash regions
+establish over the declared values: each digest is the hash of the message that the
+statement names. For the layout that this module transcribes it is proved from
+`Blake2bBindings`, which the binary circuit constrains (`hashBindings`,
+`Orchard/Proofs/IronwoodRecovery/Hashes.lean`). The other layout is not transcribed.
 
 ### The halo2 version
 
@@ -715,7 +752,8 @@ python3 scripts/proofgen/commit_ivk_region_gen.py <version>
 python3 scripts/proofgen/notecommit_complete_gen.py <version>
 ```
 
-The IronwoodJoinSplit circuit has eight generated modules. Five read regions and
+The IronwoodJoinSplit circuit has eight generated modules, besides the proofs about its
+binary circuit. Five read regions and
 components of the transcription as contracts of the halo2 Lean library, one certifies
 the window tables, one names regions of the complete-curve chip by number, and the last
 proves components satisfiable:
@@ -749,6 +787,21 @@ python3 scripts/proofgen/reduction_gen.py
 python3 scripts/proofgen/blake2b_gen.py
 python3 scripts/proofgen/complete_curve_gen.py
 ```
+
+The proofs about the binary circuit are generated from its transcription, a module or a
+directory of modules for each kind of template (see "The proofs about the binary
+circuit"). Each script reads what the ones before it wrote, so after regenerating the
+transcription of the binary circuit, run them in this order:
+
+```text
+python3 scripts/proofgen/binary_leaves_gen.py
+python3 scripts/proofgen/binary_hashes_gen.py
+python3 scripts/proofgen/binary_calls_gen.py
+python3 scripts/proofgen/binary_complete_gen.py
+```
+
+Each fails, and names the module, if a directory that it writes holds a module that it
+does not write. The four take several minutes together.
 
 ### Window tables
 
@@ -785,6 +838,11 @@ take a `<version>` are for the Action circuit.
 | `scripts/proofgen/notecommit_complete_gen.py <version>` | `NoteCommit/HashRegion.lean` of `Orchard/Proofs/Complete/<version>/`: the `hash_to_point` regions of the two note commitments, each with its shape. | `notecommit_complete_gen.py --check <version>` |
 | `scripts/proofgen/reduction_gen.py` | `Reduction/Regions.lean` of `Orchard/Proofs/Sound/IronwoodRecovery/`: for the reduction chip of the IronwoodJoinSplit circuit, the bound of every range-checked word, the rows of every integer equality, and the contract of every call of `reduce`, `require_base_words`, and `base_words`. | `reduction_gen.py --check`, which also checks the modulus of each `reduce`, and that each integer equality multiplies and adds the limbs that the instruction lays out. |
 | `scripts/proofgen/blake2b_gen.py` | `Blake2b/Regions.lean` of `Orchard/Proofs/IronwoodRecovery/`: for the BLAKE2b regions of the IronwoodJoinSplit circuit, the constant in each nibble of a tag, and the packing of each word. | `blake2b_gen.py --check`. The script exits with status 2, and writes nothing, if a region does not fix a cell that the proof says it fixes, does not copy a cell that the gate packs, or lacks a row of the packing gate. |
+| `scripts/proofgen/binary_model.py` | Nothing: it parses `Orchard/Circuit/IronwoodRecovery/Binary.lean`, evaluates the binary circuit of the IronwoodJoinSplit circuit bit by bit, and prints statistics. The scripts that generate the proofs about the binary circuit import it. | Running it: it fails on a line of the transcription that it does not understand, on a slot or a derived form that is not stated exactly once, and on an evaluation that does not give the hashes that it computes itself. |
+| `scripts/proofgen/binary_leaves_gen.py` | `Rel/Leaves.lean` and every module of `Rel/Leaves/` of `Orchard/Proofs/IronwoodRecovery/Binary/`, and `Leaves.lean` and every module of `Leaves/` of `Orchard/Proofs/Sound/IronwoodRecovery/Binary/`: for every template `add` and `add three` of the binary transcription, the relations `Rel` among the bits of its inputs that hold at each place where the circuit uses it, what the words that an addition constraint adds are, `of_parts` of a carry-save adder, and `sound`, that the sum is the sum of the inputs. | `binary_leaves_gen.py --check` |
+| `scripts/proofgen/binary_hashes_gen.py`, after `binary_leaves_gen.py` | `Rel/Hashes.lean` and every module of `Rel/Hashes/` of `Orchard/Proofs/IronwoodRecovery/Binary/`, and `Hashes.lean` and every module of `Hashes/` of `Orchard/Proofs/Sound/IronwoodRecovery/Binary/`: for every template `mix`, `BLAKE2b round`, `BLAKE3 round`, `BLAKE2b compression`, `BLAKE3 chaining value`, and `BLAKE3 derive-key block` of the binary transcription, the relations `Rel`, that they give the `Rel` of each child, `of_parts`, and `sound`, that the outputs are the function of `Halo2.Gadgets.Blake2b.Words` or `Halo2.Gadgets.Blake3.Words` of the inputs. | `binary_hashes_gen.py --check` |
+| `scripts/proofgen/binary_calls_gen.py`, after `binary_hashes_gen.py` | `Bound.lean`, `Rel.lean`, `Rel/Calls.lean`, and every module of `Rel/Calls/` of `Orchard/Proofs/IronwoodRecovery/Binary/`, and `Calls.lean` and every module of `Calls/` of `Orchard/Proofs/Sound/IronwoodRecovery/Binary/`: for every template `BLAKE2b-512`, `prf_expand_*`, `leaf`, `order the children`, `level`, `membership_old_*`, and `circuit` of the binary transcription, the relations `Rel`, that they give the `Rel` of each child, `of_parts` of a `BLAKE2b-512`, and `sound` for each but `leaf`, `order the children`, and `circuit`; and the rows that the cells of each `prf_expand_*` are. | `binary_calls_gen.py --check` |
+| `scripts/proofgen/binary_complete_gen.py`, after `binary_calls_gen.py` | `Hashes.lean`, `Calls.lean`, and every module of `Hashes/` and `Calls/` of `Orchard/Proofs/Complete/IronwoodRecovery/Binary/`: for every template of the binary transcription other than `leaf` and `order the children`, `fill`, the bits of an honest prover, and what it gives each child; and, for each but `circuit`, `complete`, that a segment with those bits satisfies the constraints, and `out`, what its outputs are, where it has outputs. It reads the modules under `Rel/` and none of the soundness proofs. | `binary_complete_gen.py --check` |
 | `scripts/proofgen/complete_curve_gen.py` | `WindowTables.lean`, `WindowCerts.lean`, and `CompleteCurveRegions.lean` of `Orchard/Proofs/IronwoodRecovery/`, `CompleteCurve/Regions.lean` and `CompleteCurve/SinsemillaRegions.lean` of `Orchard/Proofs/Sound/IronwoodRecovery/`, and `CompleteCurve/Regions.lean` of `Orchard/Proofs/Complete/IronwoodRecovery/`: for the complete-curve chip of the IronwoodJoinSplit circuit, the window table and its certificate, the regions by number, the contract, and the converse of every call of `multiply`, and the contract and the converse of every call of `sinsemilla_hash`, `blind`, and `sinsemilla_commit`. | `complete_curve_gen.py --check` |
 | `scripts/proofgen/valuecommit_gen_tables.py <version>` | `Gadgets/MulFixed/ValueCommitV.lean` and `ValueCommitR.lean`. | `valuecommit_gen_tables.py <version> --check` |
 | `scripts/proofgen/commit_ivk_gen_table.py <version>` | `Gadgets/MulFixed/CommitIvkR.lean`. | `commit_ivk_gen_table.py <version> --check` |

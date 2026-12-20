@@ -1,9 +1,11 @@
 module
 
 public import Orchard.Proofs.Complete.IronwoodRecovery
+public import Orchard.Proofs.Complete.IronwoodRecovery.Binary
 public import Halo2.Proofs.Axioms
 public import Orchard.Proofs.IronwoodRecovery.BinaryInputs
 public import Orchard.Proofs.IronwoodRecovery.Generators
+public import Orchard.Proofs.Sound.IronwoodRecovery.Binary
 public import Orchard.Proofs.Sound.IronwoodRecovery.Statement
 
 /-!
@@ -14,15 +16,12 @@ statement `Orchard.Spec.JoinSplitStatement`, the declared values `view` of an as
 (`Orchard/Proofs/IronwoodRecovery/View.lean`), the relations `View.Encodes` and
 `View.Decodes` between those values and the inputs of the statement, the paths and the
 positions that the binary circuit takes, `paths` and `positions`
-(`Orchard/Proofs/IronwoodRecovery/BinaryInputs.lean`), and the generators that the
-statement is about, `Orchard.Proofs.generators` (`Orchard/Proofs/Generators.lean`). The
-constants of the circuit are derived from the generators (`constants`,
-`Orchard/Proofs/IronwoodRecovery/Generators.lean`).
-
-The statement takes the hashes of the rehashed tree as parameters, so the theorems are
-of the parameters whose generators are those, the hypothesis `gens`, with any hashes of
-the rehashed tree of which the binary circuit has the relations, the hypothesis
-`binary`.
+(`Orchard/Proofs/IronwoodRecovery/BinaryInputs.lean`), and the parameters that the
+statement is about, `parameters` (`Orchard/Proofs/IronwoodRecovery/Generators.lean`):
+the generators `Orchard.Proofs.generators`, and the BLAKE3 hashes of the rehashed tree,
+`Orchard.Spec.rehashLeaf` and `Orchard.Spec.rehashNode`
+(`Orchard/Spec/RehashedTree.lean`). The constants of the circuit are derived from the
+generators (`constants`).
 
 The circuit is `IronwoodJoinSplit` (`Orchard/Circuit/IronwoodRecovery.lean`), the
 arithmetic circuit and the binary circuit of the Hinoki proof together.
@@ -31,10 +30,12 @@ arithmetic circuit and the binary circuit of the Hinoki proof together.
   encode `pub`, witnesses that hold `aux`, and the paths and the positions of `aux` as
   the inputs of the binary circuit.
 - Soundness, proved: `joinSplit_sound`, and in terms of `Accepts`, `Accepts.statement`.
-  The proof is `Orchard/Proofs/Sound/IronwoodRecovery/Statement.lean`.
+  The proof is `Orchard/Proofs/Sound/IronwoodRecovery/Statement.lean` and, of the binary
+  circuit, `Orchard/Proofs/Sound/IronwoodRecovery/Binary.lean`.
 - Completeness, proved: `joinSplit_complete`, and in terms of `Accepts`,
   `Accepts.of_statement`. `JoinSplitComplete` is the proposition that the first proves.
-  The proof is `Orchard/Proofs/Complete/IronwoodRecovery.lean`.
+  The proof is `Orchard/Proofs/Complete/IronwoodRecovery.lean` and, of the binary
+  circuit, `Orchard/Proofs/Complete/IronwoodRecovery/Binary.lean`.
 - `accepts_iff`: the two together.
 
 ## What the two establish together
@@ -54,12 +55,11 @@ The two say nothing of how many assignments hold a given pair, nor of the cells 
 
 ## The two circuits
 
-The proofs read the arithmetic circuit. Of the binary circuit they take
-`BinaryRelations` as a hypothesis (`Orchard/Proofs/IronwoodRecovery/BinaryInputs.lean`):
-that it holds exactly when the digest words of each BLAKE2b-512 call are the hash of its
-nibbles, `Blake2bBindings`, and the root cells of each input are the root of a path from
-the leaf of the cells of its `cm_x` and `ρ`, `Membership`, with the path and the position
-that it takes.
+The binary circuit holds of some bits exactly when the digest words of each BLAKE2b-512
+call are the hash of its nibbles, `Blake2bBindings`, and the root cells of each input
+are the root of a path from the leaf of the cells of its `cm_x` and `ρ`, `Membership`,
+with the path and the position that it takes: `binary_sound` and `binary_complete`. The
+theorems about the arithmetic circuit relate the two relations to the statement.
 -/
 
 @[expose] public section
@@ -82,65 +82,57 @@ def Accepts (pub : JoinSplitPrimaryInput) (aux : JoinSplitAuxiliaryInput) : Prop
 input that, with the paths and the positions that the binary circuit takes and with any
 primary input that its public inputs encode, satisfies the IronwoodJoinSplit
 statement. -/
-theorem joinSplit_sound {params : JoinSplitParams}
-    (gens : params.toParams = Orchard.Proofs.generators) (binary : BinaryRelations params)
-    {c : Arithmetic.Circuit.Cells Fp} {instances : ℕ → ℕ → Fp} {slot derived : ℕ → Bool}
-    (h : IronwoodJoinSplit c instances slot derived)
+theorem joinSplit_sound {c : Arithmetic.Circuit.Cells Fp} {instances : ℕ → ℕ → Fp}
+    {slot derived : ℕ → Bool} (h : IronwoodJoinSplit c instances slot derived)
     (pub : JoinSplitPrimaryInput) (encodes : (view c instances).Encodes pub) :
     ∃ aux : JoinSplitAuxiliaryInput, (view c instances).Decodes aux
       ∧ aux.path = paths c slot derived ∧ aux.pos = positions c slot derived
-      ∧ JoinSplitStatement params pub aux := by
-  obtain ⟨bindings, member⟩ := binary.sound h
+      ∧ JoinSplitStatement parameters pub aux := by
+  obtain ⟨bindings, member⟩ := binary_sound (params := parameters) rfl rfl h.2
   obtain ⟨aux, dec, hp, hq⟩ :=
     exists_aux (wellTyped h.1 bindings) (paths c slot derived) (positions c slot derived)
   rw [← hp, ← hq] at member
   exact ⟨aux, dec, hp, hq,
-    statement_of_decodes (constants gens) q_nsmul h.1 encodes dec bindings member⟩
+    statement_of_decodes (constants rfl) q_nsmul h.1 encodes dec bindings member⟩
 
 /-- A primary and an auxiliary input that the circuit accepts satisfy the
 IronwoodJoinSplit statement. -/
-theorem Accepts.statement {params : JoinSplitParams}
-    (gens : params.toParams = Orchard.Proofs.generators) (binary : BinaryRelations params)
-    {pub : JoinSplitPrimaryInput} {aux : JoinSplitAuxiliaryInput}
-    (h : Accepts pub aux) : JoinSplitStatement params pub aux := by
+theorem Accepts.statement {pub : JoinSplitPrimaryInput} {aux : JoinSplitAuxiliaryInput}
+    (h : Accepts pub aux) : JoinSplitStatement parameters pub aux := by
   obtain ⟨c, instances, slot, derived, h, enc, dec, hp, hq⟩ := h
-  obtain ⟨bindings, member⟩ := binary.sound h
+  obtain ⟨bindings, member⟩ := binary_sound (params := parameters) rfl rfl h.2
   rw [hp, hq] at member
-  exact statement_of_decodes (constants gens) q_nsmul h.1 enc dec bindings member
+  exact statement_of_decodes (constants rfl) q_nsmul h.1 enc dec bindings member
 
 /-! ## Completeness -/
 
 /-- The statement of completeness of the circuit: it accepts every primary and auxiliary
 input that satisfy the IronwoodJoinSplit statement. `joinSplit_complete` proves it. -/
-def JoinSplitComplete (params : JoinSplitParams) : Prop :=
+def JoinSplitComplete : Prop :=
   ∀ (pub : JoinSplitPrimaryInput) (aux : JoinSplitAuxiliaryInput),
-    JoinSplitStatement params pub aux → Accepts pub aux
+    JoinSplitStatement parameters pub aux → Accepts pub aux
 
 /-- The circuit accepts every primary and auxiliary input that satisfy the
 IronwoodJoinSplit statement. -/
-theorem joinSplit_complete {params : JoinSplitParams}
-    (gens : params.toParams = Orchard.Proofs.generators) (binary : BinaryRelations params) :
-    JoinSplitComplete params := by
+theorem joinSplit_complete : JoinSplitComplete := by
   intro pub aux h
-  obtain ⟨c, instances, hc, enc, dec, bindings, member⟩ := complete (constants gens) q_nsmul h
-  obtain ⟨slot, derived, hb, hp, hq⟩ := binary.complete hc bindings member
+  obtain ⟨c, instances, hc, enc, dec, bindings, member⟩ :=
+    complete (constants (params := parameters) rfl) q_nsmul h
+  obtain ⟨slot, derived, hb, hp, hq⟩ :=
+    binary_complete (params := parameters) rfl rfl bindings member
   exact ⟨c, instances, slot, derived, ⟨hc, hb⟩, enc, dec, hp, hq⟩
 
 /-- A primary and an auxiliary input that satisfy the IronwoodJoinSplit statement are
 accepted by the circuit. -/
-theorem Accepts.of_statement {params : JoinSplitParams}
-    (gens : params.toParams = Orchard.Proofs.generators) (binary : BinaryRelations params)
-    {pub : JoinSplitPrimaryInput} {aux : JoinSplitAuxiliaryInput}
-    (h : JoinSplitStatement params pub aux) : Accepts pub aux :=
-  joinSplit_complete gens binary pub aux h
+theorem Accepts.of_statement {pub : JoinSplitPrimaryInput} {aux : JoinSplitAuxiliaryInput}
+    (h : JoinSplitStatement parameters pub aux) : Accepts pub aux :=
+  joinSplit_complete pub aux h
 
 /-- The circuit accepts exactly the inputs that satisfy the IronwoodJoinSplit
 statement. -/
-theorem accepts_iff {params : JoinSplitParams}
-    (gens : params.toParams = Orchard.Proofs.generators) (binary : BinaryRelations params)
-    {pub : JoinSplitPrimaryInput} {aux : JoinSplitAuxiliaryInput} :
-    Accepts pub aux ↔ JoinSplitStatement params pub aux :=
-  ⟨Accepts.statement gens binary, Accepts.of_statement gens binary⟩
+theorem accepts_iff {pub : JoinSplitPrimaryInput} {aux : JoinSplitAuxiliaryInput} :
+    Accepts pub aux ↔ JoinSplitStatement parameters pub aux :=
+  ⟨Accepts.statement, Accepts.of_statement⟩
 
 /-! ## The axioms the theorems depend on -/
 

@@ -2,6 +2,7 @@ module
 
 public import Orchard.Proofs.IronwoodRecovery.Constants
 public import Orchard.Proofs.IronwoodRecovery.WindowCerts
+public import Orchard.Spec.RehashedTree
 
 /-!
 # The constants of the circuit are those of the generators
@@ -65,5 +66,13 @@ theorem constants {params : JoinSplitParams}
     spendAuthG := Component.«ecc.complete_curve.multiply».windowTable
     nullifierK_ne := Multiply.Cert.ne_zero Component.«ecc.complete_curve.multiply #3».cert_check
     nullifierK := Component.«ecc.complete_curve.multiply #3».windowTable }
+
+/-- The parameters that the theorems of the circuit are about: the generators
+`Orchard.Proofs.generators`, and the BLAKE3 hashes of the rehashed tree that the binary
+circuit computes. -/
+def parameters : JoinSplitParams :=
+  { Orchard.Proofs.generators with
+    rehashLeaf := Orchard.Spec.rehashLeaf
+    rehashNode := Orchard.Spec.rehashNode }
 
 end Orchard.Circuit.IronwoodRecovery
