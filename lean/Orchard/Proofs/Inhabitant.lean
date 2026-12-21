@@ -29,6 +29,9 @@ rules that out for each version: its circuit accepts this input, by completeness
 `𝒢^Orchard`, and the scalars, the field elements, the values, the path, and the
 position as small numbers. `pk_d_old`, `cm_old`, and the primary input are what the
 statement computes from them.
+
+`Orchard/Proofs/IronwoodRecovery/Inhabitant.lean` gives an input that satisfies the
+IronwoodJoinSplit statement, with `point` of this module for its points.
 -/
 
 @[expose] public section

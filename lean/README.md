@@ -109,6 +109,8 @@ statement and `NoExceptionalCase` by evaluating every hash, commitment, and scal
 multiplication of the statement on them. Completeness then gives, for each version,
 an assignment that satisfies the circuit: `Inhabitant.accepts` of
 `Orchard/Proofs/<version>/Inhabitant.lean`.
+`Orchard/Proofs/IronwoodRecovery/Inhabitant.lean` does the same for the
+IronwoodJoinSplit statement and its circuit, as the next section says.
 
 ### The IronwoodJoinSplit circuit
 
@@ -131,6 +133,16 @@ the statement already says that each commitment is not `⊥`, which is when no i
 addition of its Sinsemilla hash meets an exceptional case, and no incomplete addition of
 a fixed-base multiplication of this circuit meets one (`Multiply.incomplete_operands`
 of the halo2 Lean library).
+
+The statement and the circuit are inhabited.
+`Orchard/Proofs/IronwoodRecovery/Inhabitant.lean` gives one primary and one auxiliary
+input of the IronwoodJoinSplit statement, as numbers: two input notes at different
+positions of the rehashed commitment tree, the address of one of `ivk_ext` and that of
+the other of `ivk_int`, and two output notes, all four with a value other than zero.
+The kernel checks that they satisfy the statement
+(`joinSplitStatement`) by evaluating every BLAKE2b-512 hash, BLAKE3 hash, commitment,
+and scalar multiplication of the statement on them, and completeness then gives an
+assignment that satisfies the circuit (`Inhabitant.accepts`).
 
 `joinSplit_sound` states soundness without naming an auxiliary input: the witnesses of
 every assignment that satisfies the circuit hold an auxiliary input that satisfies the
@@ -210,6 +222,7 @@ soundness theorem, and the completeness theorem. Its proofs are calls into
 | `Orchard/Proofs/View.lean` | The declared values of a circuit in types shared by every version (`View`), and the relations `View.Decodes`, `View.Encodes`, and `View.EncodesNu6_3` that the theorems are stated with. |
 | `Orchard/Proofs/Hypotheses.lean` | `NoExceptionalCase`, the hypothesis of the completeness theorems, and `ExceptAddressIntegrity`, the conditions of the statement other than diversified address integrity. |
 | `Orchard/Proofs/Inhabitant.lean` | A primary and an auxiliary input that satisfy the Action statement and `NoExceptionalCase`. It names no circuit: `Orchard/Proofs/<version>/Inhabitant.lean` proves that each version accepts the input. |
+| `Orchard/Proofs/IronwoodRecovery/Inhabitant.lean` | A primary and an auxiliary input that satisfy the IronwoodJoinSplit statement, and that the IronwoodJoinSplit circuit therefore accepts. |
 | `Orchard/Proofs/Generators.lean` | `generators`, the generators with the coordinates that the implementation has, and what the proofs need of them: each window table is that of its base, and the coordinates of the Sinsemilla generators are those of points of the curve. |
 | `Orchard/Proofs/Generators/` | The coordinates of the Sinsemilla generators and starting points, and a certificate for the window table of each fixed base, each with the check that the kernel evaluates. Generated. |
 | `Orchard/Proofs/Connect.lean` | The command `action_circuit_view`, which defines `view` for a transcription. |
