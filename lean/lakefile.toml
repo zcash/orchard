@@ -1,0 +1,22 @@
+name = "Orchard"
+defaultTargets = ["Orchard"]
+
+[leanOptions]
+autoImplicit = false
+
+# Pinned to the revision tagged for Lean v4.35.0.
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "56a005855ea17e0b0958f73ec801ae140b0a1679"
+
+# The halo2 Lean library, at the revision the crate's halo2 dependencies are built
+# from (`[patch.crates-io]` in `Cargo.toml`). It pins the same Mathlib revision.
+[[require]]
+name = "Halo2"
+git = "https://github.com/zcash/halo2"
+rev = "6c53f290d67fde282b88933fce64e1d7a59e60c6"
+subDir = "lean"
+
+[[lean_lib]]
+name = "Orchard"
