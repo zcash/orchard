@@ -186,8 +186,8 @@ multiplication of the randomness base. -/
 theorem note_commit_new_window (i : Fin 85) :
     (view c instances).witness.rcmNew[i] =
       c.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #1».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)».advice
-        4 (i.val : ℤ) := by
-  fin_cases i <;> rfl
+        4 (i.val : ℤ) :=
+  cell_rcmNew c instances i
 
 /-- New note commitment integrity: the public input `cmx` is the `x`-coordinate of
 `NoteCommit` of the new note, whose `ρ` is the public input `nf_old`, unless that is

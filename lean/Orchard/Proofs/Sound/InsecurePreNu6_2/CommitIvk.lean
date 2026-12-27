@@ -79,8 +79,8 @@ multiplication of the randomness base. -/
 theorem commit_ivk_window (i : Fin 85) :
     (view c instances).witness.rivk[i] =
       c.«CommitIvk».«Hash ak||nk».«[r] R».«Full-width fixed-base mul (incomplete addition)».advice
-        4 (i.val : ℤ) := by
-  fin_cases i <;> rfl
+        4 (i.val : ℤ) :=
+  cell_rivk c instances i
 
 /-- CommitIvk: the declared value `ivk` is `Commit^ivk_rivk(ak, nk)` for the auxiliary
 input that the witnesses hold, when that is not `⊥`. -/

@@ -1,7 +1,7 @@
 -- Replayed from Orchard/Proofs/FixedPostNu6_2/Cells.lean by scripts/proofgen/replay.py. Do not edit.
 module
 
-import Mathlib.Tactic.FinCases
+import Mathlib.Tactic.IntervalCases
 public import Orchard.Proofs.InsecurePreNu6_2.View
 public import Halo2.Gadgets.Sinsemilla.HashToPoint
 public import Halo2.Gadgets.Sinsemilla.Merkle
@@ -90,14 +90,20 @@ theorem cell_rcv (i : Fin 85) :
     (view c instances).witness.rcv[i] =
       c.«cv_net = ValueCommit^Orchard_rcv(v_net)».«[rcv] ValueCommitR».«Full-width fixed-base mul (incomplete addition)».advice
         4 (i.val : ℤ) := by
-  fin_cases i <;> rfl
+  obtain ⟨i, hi⟩ := i
+  dsimp only [view, Action.witness]
+  rw [Fin.getElem_fin, Vector.getElem_append]
+  split <;> interval_cases i <;> rfl
 
 /-- Each declared `alpha` cell is the window cell of `[alpha] SpendAuthG` at its index. -/
 theorem cell_alpha (i : Fin 85) :
     (view c instances).witness.alpha[i] =
       c.«[alpha] SpendAuthG».«Full-width fixed-base mul (incomplete addition)».advice
         4 (i.val : ℤ) := by
-  fin_cases i <;> rfl
+  obtain ⟨i, hi⟩ := i
+  dsimp only [view, Action.witness]
+  rw [Fin.getElem_fin, Vector.getElem_append]
+  split <;> interval_cases i <;> rfl
 
 /-- Each declared `rivk` cell is the window cell of `[r] R` of `CommitIvk` at its
 index. -/
@@ -105,7 +111,10 @@ theorem cell_rivk (i : Fin 85) :
     (view c instances).witness.rivk[i] =
       c.«CommitIvk».«Hash ak||nk».«[r] R».«Full-width fixed-base mul (incomplete addition)».advice
         4 (i.val : ℤ) := by
-  fin_cases i <;> rfl
+  obtain ⟨i, hi⟩ := i
+  dsimp only [view, Action.witness]
+  rw [Fin.getElem_fin, Vector.getElem_append]
+  split <;> interval_cases i <;> rfl
 
 /-- Each declared `rcm_old` cell is the window cell of `[r] R` of the old note's
 commitment at its index. -/
@@ -113,7 +122,10 @@ theorem cell_rcmOld (i : Fin 85) :
     (view c instances).witness.rcmOld[i] =
       c.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)».advice
         4 (i.val : ℤ) := by
-  fin_cases i <;> rfl
+  obtain ⟨i, hi⟩ := i
+  dsimp only [view, Action.witness]
+  rw [Fin.getElem_fin, Vector.getElem_append]
+  split <;> interval_cases i <;> rfl
 
 /-- Each declared `rcm_new` cell is the window cell of `[r] R` of the new note's
 commitment at its index. -/
@@ -121,7 +133,10 @@ theorem cell_rcmNew (i : Fin 85) :
     (view c instances).witness.rcmNew[i] =
       c.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #1».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)».advice
         4 (i.val : ℤ) := by
-  fin_cases i <;> rfl
+  obtain ⟨i, hi⟩ := i
+  dsimp only [view, Action.witness]
+  rw [Fin.getElem_fin, Vector.getElem_append]
+  split <;> interval_cases i <;> rfl
 
 end Cells
 

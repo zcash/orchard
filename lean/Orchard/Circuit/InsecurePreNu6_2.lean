@@ -37309,7 +37309,8 @@ def Action.witness (c' : Action.Cells F) : Action.Witness F where
     Cell.«Full-width fixed-base mul (incomplete addition)».«k[60]» c'.«cv_net = ValueCommit^Orchard_rcv(v_net)».«[rcv] ValueCommitR».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition)».«k[61]» c'.«cv_net = ValueCommit^Orchard_rcv(v_net)».«[rcv] ValueCommitR».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition)».«k[62]» c'.«cv_net = ValueCommit^Orchard_rcv(v_net)».«[rcv] ValueCommitR».«Full-width fixed-base mul (incomplete addition)»,
-    Cell.«Full-width fixed-base mul (incomplete addition)».«k[63]» c'.«cv_net = ValueCommit^Orchard_rcv(v_net)».«[rcv] ValueCommitR».«Full-width fixed-base mul (incomplete addition)»,
+    Cell.«Full-width fixed-base mul (incomplete addition)».«k[63]» c'.«cv_net = ValueCommit^Orchard_rcv(v_net)».«[rcv] ValueCommitR».«Full-width fixed-base mul (incomplete addition)»
+  ] ++ #v[
     Cell.«Full-width fixed-base mul (incomplete addition)».«k[64]» c'.«cv_net = ValueCommit^Orchard_rcv(v_net)».«[rcv] ValueCommitR».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition)».«k[65]» c'.«cv_net = ValueCommit^Orchard_rcv(v_net)».«[rcv] ValueCommitR».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition)».«k[66]» c'.«cv_net = ValueCommit^Orchard_rcv(v_net)».«[rcv] ValueCommitR».«Full-width fixed-base mul (incomplete addition)»,
@@ -37396,7 +37397,8 @@ def Action.witness (c' : Action.Cells F) : Action.Witness F where
     Cell.«Full-width fixed-base mul (incomplete addition) #1».«k[60]» c'.«[alpha] SpendAuthG».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #1».«k[61]» c'.«[alpha] SpendAuthG».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #1».«k[62]» c'.«[alpha] SpendAuthG».«Full-width fixed-base mul (incomplete addition)»,
-    Cell.«Full-width fixed-base mul (incomplete addition) #1».«k[63]» c'.«[alpha] SpendAuthG».«Full-width fixed-base mul (incomplete addition)»,
+    Cell.«Full-width fixed-base mul (incomplete addition) #1».«k[63]» c'.«[alpha] SpendAuthG».«Full-width fixed-base mul (incomplete addition)»
+  ] ++ #v[
     Cell.«Full-width fixed-base mul (incomplete addition) #1».«k[64]» c'.«[alpha] SpendAuthG».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #1».«k[65]» c'.«[alpha] SpendAuthG».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #1».«k[66]» c'.«[alpha] SpendAuthG».«Full-width fixed-base mul (incomplete addition)»,
@@ -37483,7 +37485,8 @@ def Action.witness (c' : Action.Cells F) : Action.Witness F where
     Cell.«Full-width fixed-base mul (incomplete addition) #2».«k[60]» c'.«CommitIvk».«Hash ak||nk».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #2».«k[61]» c'.«CommitIvk».«Hash ak||nk».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #2».«k[62]» c'.«CommitIvk».«Hash ak||nk».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
-    Cell.«Full-width fixed-base mul (incomplete addition) #2».«k[63]» c'.«CommitIvk».«Hash ak||nk».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
+    Cell.«Full-width fixed-base mul (incomplete addition) #2».«k[63]» c'.«CommitIvk».«Hash ak||nk».«[r] R».«Full-width fixed-base mul (incomplete addition)»
+  ] ++ #v[
     Cell.«Full-width fixed-base mul (incomplete addition) #2».«k[64]» c'.«CommitIvk».«Hash ak||nk».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #2».«k[65]» c'.«CommitIvk».«Hash ak||nk».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #2».«k[66]» c'.«CommitIvk».«Hash ak||nk».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
@@ -37571,7 +37574,8 @@ def Action.witness (c' : Action.Cells F) : Action.Witness F where
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[60]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[61]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[62]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
-    Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[63]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
+    Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[63]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»
+  ] ++ #v[
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[64]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[65]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[66]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #0».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
@@ -37661,7 +37665,8 @@ def Action.witness (c' : Action.Cells F) : Action.Witness F where
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[60]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #1».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[61]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #1».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[62]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #1».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
-    Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[63]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #1».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
+    Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[63]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #1».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»
+  ] ++ #v[
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[64]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #1».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[65]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #1».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
     Cell.«Full-width fixed-base mul (incomplete addition) #3».«k[66]» c'.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi) #1».«Process NoteCommit inputs».«[r] R».«Full-width fixed-base mul (incomplete addition)»,
