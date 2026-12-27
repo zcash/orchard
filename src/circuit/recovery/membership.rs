@@ -5,14 +5,14 @@
 //! sibling up the path. The digest of the last level is the computed root, which
 //! the segment gives back as two cells.
 
-use alloc::{format, string::String, vec, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 use core::array;
 
 use ff::PrimeField;
 use halo2_gadgets::utilities::blake3::binary::{derive_key_block, THREE_OPERAND_ADDITIONS};
 use halo2_proofs::{
     circuit::{
-        binary::{BinaryWire, Segment, SegmentInput, SegmentOutput},
+        binary::{input, output, BinaryWire, Segment, SegmentInput, SegmentOutput},
         Layouter, Value,
     },
     plonk::{Advice, Column, Error},
@@ -42,12 +42,14 @@ const ROOT_LIMB_BITS: usize = ROOT_LIMB_BYTES * u8::BITS as usize;
 type Word = [BinaryWire; WORD_BITS];
 
 /// Hash the leaf of `cmx` and `rho` up `path` in a segment of the binary circuit, and
-/// assign both limbs of the root that it computes to `computed`.
+/// assign both limbs of the root that it computes to `computed`. `annotation` names
+/// the segment.
 ///
 /// Nothing constrains the position or the siblings of the path, so the root is that
 /// of some tree that holds the leaf. The path draws its word additions from `budgets`.
 pub(super) fn recovery_root(
     layouter: &mut impl Layouter<Fp>,
+    annotation: impl Fn() -> String,
     computed: Column<Advice>,
     budgets: &mut WordAdditionBudgets,
     [cmx, rho]: [&Cell; LEAF_FIELDS],
@@ -55,14 +57,12 @@ pub(super) fn recovery_root(
 ) -> Result<[Cell; ROOT_LIMBS], Error> {
     let leaf_names: [fn() -> String; LEAF_FIELDS] =
         [|| LEAF_FIELD_NAMES[0].into(), || LEAF_FIELD_NAMES[1].into()];
-    let position_name = || String::from("position");
+    // The position and the siblings have no name of their own: each level names its
+    // position bit and its sibling.
     let position = |level: usize| match path {
         Some(path) => Value::known(path.position >> level & 1 != 0),
         None => Value::unknown(),
     };
-    let sibling_names: Vec<_> = (0..DEPTH)
-        .map(|level| move || format!("sibling at level {level}"))
-        .collect();
     let siblings: Vec<_> = (0..DEPTH)
         .map(|level| {
             move |bit: usize| match path {
@@ -78,17 +78,16 @@ pub(super) fn recovery_root(
     let mut inputs = vec![
         SegmentInput::from_cell(&leaf_names[0], cmx, CANONICAL_BITS),
         SegmentInput::from_cell(&leaf_names[1], rho, CANONICAL_BITS),
-        SegmentInput::from_witness(&position_name, DEPTH, &position),
+        SegmentInput::from_witness(&String::new, DEPTH, &position),
     ];
     inputs.extend(
-        sibling_names
+        siblings
             .iter()
-            .zip(&siblings)
-            .map(|(name, bit)| SegmentInput::from_witness(name, DIGEST_BITS, bit)),
+            .map(|bit| SegmentInput::from_witness(&String::new, DIGEST_BITS, bit)),
     );
 
     let root = layouter.assign_segment(
-        || "BLAKE3 recovery path",
+        &annotation,
         // The leaf and each level of the path hash one block.
         budgets.membership((1 + DEPTH) * THREE_OPERAND_ADDITIONS),
         &inputs,
@@ -131,15 +130,35 @@ fn root(
     position: &[BinaryWire],
     siblings: &[&[BinaryWire]],
 ) -> Result<[Word; CV_WORDS], Error> {
-    // Hash all 256 bits of each encoding. A canonical encoding clears the last one.
-    let leaf: Vec<BinaryWire> = leaf
-        .iter()
-        .flat_map(|field| field.iter().cloned().chain([BinaryWire::constant(false)]))
-        .collect();
-    let mut digest = derive_key_block(segment, LEAF_CONTEXT, &words(&leaf))?;
+    let [cmx, rho] = LEAF_FIELD_NAMES;
+    let mut digest = segment.nest(
+        "leaf",
+        (input(|| cmx, leaf[0]), input(|| rho, leaf[1])),
+        |segment, (cmx, rho)| {
+            // Hash all 256 bits of each encoding. A canonical encoding clears the last one.
+            let leaf: Vec<BinaryWire> = [cmx, rho]
+                .iter()
+                .flat_map(|field| field.iter().cloned().chain([BinaryWire::constant(false)]))
+                .collect();
+            let node = derive_key_block(segment, LEAF_CONTEXT, &words(&leaf))?;
+            Ok(output(|| "node", node))
+        },
+    )?;
     for (level, (direction, sibling)) in position.iter().zip(siblings).enumerate() {
-        let block = children(segment, direction, &digest, &words(sibling))?;
-        digest = derive_key_block(segment, &node_context(level), &block)?;
+        let sibling = words(sibling);
+        digest = segment.nest(
+            "level",
+            (
+                input(|| "node", &digest),
+                input(|| "position bit", direction),
+                input(|| "sibling", &sibling),
+            ),
+            |segment, (node, direction, sibling)| {
+                let block = children(segment, &direction, &node, &sibling)?;
+                let parent = derive_key_block(segment, &node_context(level), &block)?;
+                Ok(output(|| "parent", parent))
+            },
+        )?;
     }
     Ok(digest)
 }
@@ -151,17 +170,32 @@ fn children(
     digest: &[Word; CV_WORDS],
     sibling: &[Word; CV_WORDS],
 ) -> Result<[Word; BLOCK_WORDS], Error> {
-    let mut block: [Word; BLOCK_WORDS] =
-        array::from_fn(|_| array::from_fn(|_| BinaryWire::default()));
-    for word in 0..CV_WORDS {
-        for bit in 0..WORD_BITS {
-            let (kept, other) = (&digest[word][bit], &sibling[word][bit]);
-            let swap = segment.and(&kept.clone().xor(other)?, direction)?;
-            block[word][bit] = kept.clone().xor(&swap)?;
-            block[word + CV_WORDS][bit] = other.clone().xor(&swap)?;
-        }
-    }
-    Ok(block)
+    let (left, right) = segment.nest(
+        "order the children",
+        (
+            input(|| "node", digest),
+            input(|| "position bit", direction),
+            input(|| "sibling", sibling),
+        ),
+        |segment, (digest, direction, sibling)| {
+            let mut left: [Word; CV_WORDS] =
+                array::from_fn(|_| array::from_fn(|_| BinaryWire::default()));
+            let mut right = left.clone();
+            for word in 0..CV_WORDS {
+                for bit in 0..WORD_BITS {
+                    let (kept, other) = (&digest[word][bit], &sibling[word][bit]);
+                    let swap = segment.and(&kept.clone().xor(other)?, &direction)?;
+                    left[word][bit] = kept.clone().xor(&swap)?;
+                    right[word][bit] = other.clone().xor(&swap)?;
+                }
+            }
+            Ok((output(|| "left", left), output(|| "right", right)))
+        },
+    )?;
+    let mut block = left.into_iter().chain(right);
+    Ok(array::from_fn(|_| {
+        block.next().expect("a block has both children")
+    }))
 }
 
 fn words<const N: usize>(bits: &[BinaryWire]) -> [Word; N] {

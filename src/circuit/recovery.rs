@@ -336,15 +336,24 @@ impl RootConfig {
     /// Compute the root of the tree that holds the leaf of `cmx` and `rho` under
     /// `path`, and bind both of its limbs to the public anchor for a nonzero input.
     /// A zero-value input still computes a root, but need not belong to this tree.
+    /// `name` names the path in the binary circuit.
     fn bind(
         &self,
         mut layouter: impl Layouter<Fp>,
+        name: &str,
         leaf: [&Cell; 2],
         path: Option<&RecoveryPath>,
         value: &Cell,
         budgets: &mut WordAdditionBudgets,
     ) -> Result<(), Error> {
-        let root = recovery_root(&mut layouter, self.computed, budgets, leaf, path)?;
+        let root = recovery_root(
+            &mut layouter,
+            || name.into(),
+            self.computed,
+            budgets,
+            leaf,
+            path,
+        )?;
         layouter.assign_region(
             || "bind nonzero input root to anchor",
             |mut region| {
@@ -574,6 +583,7 @@ impl InputNote {
         let value = (*words[VALUE_WORD]).clone();
         config.root.bind(
             layouter.namespace(|| "recovery root"),
+            &indexed("membership_old", index),
             [&commitment.x(), &rho],
             self.path.as_ref(),
             &value,
