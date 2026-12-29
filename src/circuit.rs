@@ -1466,6 +1466,9 @@ mod fingerprint;
 #[cfg(all(test, feature = "circuit-fixtures"))]
 mod layout_dump;
 
+#[cfg(feature = "recovery-circuit")]
+mod recovery;
+
 #[cfg(test)]
 mod benchmark;
 
