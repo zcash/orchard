@@ -229,10 +229,12 @@ fn copy_or_zero(
 #[cfg(test)]
 mod tests {
     use super::super::encode_balance;
+    use super::super::proof::PROFILE;
     use super::*;
     use crate::value::{NoteValue, ValueSum};
     use alloc::vec::Vec;
     use ff::PrimeField;
+    use halo2_proofs::plonk::hinoki::{HinokiKey, InstanceShape, InstanceValue};
     use halo2_proofs::{
         circuit::{SimpleFloorPlanner, Value},
         dev::MockProver,
@@ -242,6 +244,8 @@ mod tests {
     const ROW_LOG: u32 = 9;
     const INPUT_AMOUNT: u64 = 9;
     const OUTPUT_AMOUNT: u64 = 4;
+    /// Isolate this balance-only proof from the complete recovery transcript.
+    const BALANCE_TEST_DOMAIN: &[u8] = b"orchard/recovery/balance-test/v1";
 
     #[derive(Clone)]
     struct BalanceFixture {
@@ -305,6 +309,34 @@ mod tests {
             )?;
             config.enforce(layouter, &inputs, &outputs)
         }
+    }
+
+    #[test]
+    fn proves_balance_with_an_independent_verifier_key() {
+        let input = NoteValue::from_raw(INPUT_AMOUNT);
+        let output = NoteValue::from_raw(OUTPUT_AMOUNT);
+        let fixture = BalanceFixture::new(&[input, input], &[output, output]);
+        let balance = ((input - output) + (input - output)).unwrap();
+        let instances = public_balance(balance);
+        let key_instances = public_balance(ValueSum::zero());
+        let empty_shape = BalanceFixture::new(&[NoteValue::ZERO; 2], &[NoteValue::ZERO; 2]);
+        let key_fixture = MockProver::run(ROW_LOG, &empty_shape, key_instances).unwrap();
+        key_fixture.assert_satisfied();
+        let key = HinokiKey::from_circuit(
+            &empty_shape,
+            BALANCE_TEST_DOMAIN,
+            Some(InstanceShape::new([[InstanceValue::Signed(
+                i64::BITS as u8,
+            )]])),
+            PROFILE,
+        )
+        .unwrap();
+        MockProver::run(ROW_LOG, &fixture, instances.clone()).unwrap();
+        let proof = key.prove_circuit(&fixture, &[&instances[0]]).unwrap();
+        assert!(key.verify(&[&instances[0]], &proof));
+        assert!(!key.verify(&[&public_balance(input - output)[0]], &proof));
+        let opposite = ((output - input) + (output - input)).unwrap();
+        assert!(!key.verify(&[&public_balance(opposite)[0]], &proof));
     }
 
     fn public_balance(balance: ValueSum) -> Vec<Vec<Fp>> {

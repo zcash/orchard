@@ -91,6 +91,7 @@ shardtree = "0.8"
 
 [target.'cfg(unix)'.dev-dependencies]
 inferno = { version = "0.11", default-features = false, features = ["multithreaded", "nameattr"] }
+libc = "0.2"
 pprof = { version = "0.15", features = ["criterion", "flamegraph"] }
 
 [lib]
@@ -106,7 +107,7 @@ multicore = ["std", "dep:rayon", "halo2_proofs?/multicore"]
 dev-graph = ["halo2_proofs?/dev-graph", "image", "plotters"]
 verifier-fingerprint = ["circuit", "halo2_proofs/unstable-verifier-fingerprint"]
 circuit-fixtures = ["circuit", "halo2_proofs/unstable-circuit-fixtures"]
-recovery-circuit = ["circuit", "dep:blake3", "halo2_gadgets/unstable-binary-circuits"]
+recovery-circuit = ["circuit", "dep:blake3", "halo2_gadgets/unstable-hinoki", "test-dependencies"]
 test-dependencies = ["proptest", "rand/std", "rand/std_rng"]
 zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroize"]
 # Sinsemilla's position-weighted tables, built on first use, covering Orchard Merkle messages.
@@ -135,6 +136,11 @@ required-features = ["circuit"]
 name = "merkle_crh"
 harness = false
 
+[[bench]]
+name = "recovery"
+harness = false
+required-features = ["recovery-circuit"]
+
 [profile.release]
 debug = true
 
@@ -142,7 +148,8 @@ debug = true
 debug = true
 
 [patch.crates-io]
-# The recovery circuit uses gadgets that are not in a published release.
-halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "b1b72b100f0809afc84e29f0d884f0c3e24c0396" }
-halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "b1b72b100f0809afc84e29f0d884f0c3e24c0396" }
-halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "b1b72b100f0809afc84e29f0d884f0c3e24c0396" }
+# The recovery circuit uses gadgets and the Hinoki backend that are not in a
+# published release.
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "d33174de3913620967391151854baaf72c990c78" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "d33174de3913620967391151854baaf72c990c78" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "d33174de3913620967391151854baaf72c990c78" }

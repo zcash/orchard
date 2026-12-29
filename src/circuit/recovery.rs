@@ -34,8 +34,9 @@
 //!   the ZIP 2005 derivations on it and encode the fields of a note;
 //! - `tree` is the rehashed tree, outside the circuit.
 //!
-//! The fixed bases, the Sinsemilla domains, the note and key types, `AddChip` and
-//! `assign_free_advice` come from the rest of the crate.
+//! The pinned fixtures are under `src/circuit_data`. The fixed bases, the Sinsemilla
+//! domains, the note and key types, `AddChip` and `assign_free_advice` come from the
+//! rest of the crate.
 //!
 //! The generic chips come from `halo2_gadgets`: BLAKE2b, the reduction of 512-bit
 //! integers to field elements, and the curve arithmetic. The statement must not rely
@@ -55,8 +56,9 @@
 //!   exclude these defined commitments.
 //!
 //! A note also enters as the preimage of its `rcm`, which the BLAKE2b and reduction
-//! chips constrain. The circuit checks BLAKE2b either in segments of the same binary
-//! circuit as membership, or in gates.
+//! chips constrain. The Hinoki proof checks BLAKE2b in segments of the same binary
+//! circuit as membership. The Pallas layout, which checks BLAKE2b in gates, is also
+//! available for comparison and constraint tests.
 //! The chips assign through `halo2_gadgets::utilities::rigidity`, so that a test can
 //! replace one assigned value and check that the proof rejects it.
 //!
@@ -65,7 +67,17 @@
 //! - It covers the keys that derive `rivk` from `sk`. The `qsk` branch of ZIP 2005 is
 //!   not constrained.
 //! - ZIP 2005 leaves the hash of the rehashed tree open. This model uses BLAKE3.
+//! - The proof binds `SigHash` through the transcript. A transaction validator
+//!   must supply the expected digest and check that the anchor is accepted.
+//! - The circuit permits the same note in both slots. `RecoveryKey` rejects
+//!   equal public nullifiers before proving, decoding or verifying, which also
+//!   keeps the two output `rho` values distinct. A transaction validator must
+//!   check for repeats across the entire transaction and against spent nullifiers.
 //!
+//! The pinned proof uses Hinoki, enabled by `halo2_proofs/unstable-hinoki`.
+//! Every proof, in the tests and in the benchmark, uses one profile: compact
+//! masking for zero knowledge, the hash columns outside the arithmetic
+//! opening, and the masked fp64 bridge.
 //! The Pallas circuit binds the leaf data to the note, and a segment of the binary
 //! circuit reads the leaf from its cells and assigns the root that its BLAKE3 path
 //! computes, which a gate compares with the public anchor.
@@ -129,10 +141,11 @@ mod membership;
 mod note;
 mod payment;
 mod prf_expand;
-#[cfg(test)]
+mod proof;
 mod testing;
 mod tree;
 
+pub use testing::RecoveryBenchmarkFixture;
 #[cfg(test)]
 mod tests;
 
@@ -792,8 +805,8 @@ impl Instance {
     }
 }
 
-/// Encode the full `ValueSum` without narrowing it. The balance gate enforces the
-/// signed `i64` range.
+/// Encode the full `ValueSum` without narrowing it. The public input shape
+/// and the balance gate both enforce the signed `i64` range.
 fn encode_balance(balance: ValueSum) -> Fp {
     let (magnitude, sign) = balance.magnitude_sign();
     match sign {

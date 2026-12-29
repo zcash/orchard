@@ -12,10 +12,10 @@ and this project adheres to Rust's notion of
   `halo2_proofs/unstable-circuit-fixtures`. It gates a test-only dump of the
   Action circuit's constraint system and layout, for cross-checking downstream
   circuit models, and adds no public API.
-- The `recovery-circuit` feature flag, enabling
-  `halo2_gadgets/unstable-binary-circuits`. It gates an experimental model of
-  the ZIP 2005 recovery circuit, the IronwoodJoinSplit statement, and adds no
-  public API.
+- The `recovery-circuit` feature flag, enabling `halo2_gadgets/unstable-hinoki`
+  and `test-dependencies`. It gates an experimental model of the ZIP 2005
+  recovery circuit, the IronwoodJoinSplit statement, and adds
+  `orchard::circuit::RecoveryBenchmarkFixture` for its benchmark.
 
 ## [0.17.0] - 2026-12-13
 
