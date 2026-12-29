@@ -13,9 +13,13 @@ and this project adheres to Rust's notion of
   Action circuit's constraint system and layout, for cross-checking downstream
   circuit models, and adds no public API.
 - The `recovery-circuit` feature flag, enabling
-  `halo2_gadgets/unstable-binary-circuits`. It gates an experimental model of
-  the ZIP 2005 recovery circuit, the IronwoodJoinSplit statement, and adds no
-  public API.
+  `halo2_gadgets/unstable-binary-circuits` and `test-dependencies`. It gates an
+  experimental model of the ZIP 2005 recovery circuit, the IronwoodJoinSplit
+  statement.
+- `orchard::circuit::transcribe_recovery_circuit`, behind the `recovery-circuit`
+  feature flag, which transcribes the IronwoodJoinSplit circuit for rendering
+  to Lean. The transcription holds the binary circuit of the proof, which
+  renders to a Lean module of its own.
 
 ## [0.17.0] - 2026-12-13
 

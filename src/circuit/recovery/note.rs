@@ -26,9 +26,10 @@ use halo2_gadgets::{
 };
 
 use super::{
-    commit_bases, pallas,
+    commit_bases, declare_intermediate, declare_value, nibble_cells, pallas,
     prf_expand::{prf_expand, PSI_DOMAIN},
-    Cell, Fp, Scalar, WordAdditionBudgets, FIELD_BYTES, FIELD_WORDS, WORD_BITS, WORD_BYTES,
+    representation, word_cells, Cell, Fp, Scalar, WordAdditionBudgets, FIELD_BYTES, FIELD_WORDS,
+    WORD_BITS, WORD_BYTES,
 };
 
 // ZIP 2005 frames the preimage of `rcm` as `rseed`, a domain byte, and the encoding of
@@ -58,8 +59,8 @@ pub(super) type NoteHashLimbs = (Vec<CheckedWord>, CanonicalWords<Fp>, Canonical
 /// its derivation from `rseed` and `rho`, the canonical limbs of that `psi`, and the
 /// limbs of `rcm`.
 ///
-/// Names the two hashes, each by its name followed by `_` and `note`, which says which
-/// note of the statement this is.
+/// Declares `rseed`, the encoding of the note, and the two hashes, each under its name
+/// followed by `_` and `note`, which says which note of the statement this is.
 pub(super) fn note_hash_limbs(
     hash: &Blake2bConfig,
     reduction: &ReductionConfig,
@@ -103,6 +104,30 @@ pub(super) fn note_hash_limbs(
         &rcm_domain,
         &[&note_nibbles],
         budgets,
+    )?;
+    declare_value(
+        &mut layouter,
+        format!("rseed_{note}"),
+        representation::BYTES,
+        nibble_cells(&rseed),
+    )?;
+    declare_intermediate(
+        &mut layouter,
+        format!("noterepr_{note}"),
+        representation::NOTE_WORDS,
+        word_cells(&note_words),
+    )?;
+    declare_intermediate(
+        &mut layouter,
+        format!("prf_expand_psi_{note}"),
+        representation::HASH_WORDS,
+        word_cells(&psi_digest),
+    )?;
+    declare_intermediate(
+        &mut layouter,
+        format!("prf_expand_rcm_{note}"),
+        representation::HASH_WORDS,
+        word_cells(&digest),
     )?;
     let derived_psi =
         reduction.reduce::<Fp>(layouter.namespace(|| "Pallas base reduction"), &psi_digest)?;

@@ -106,11 +106,19 @@ multicore = ["std", "dep:rayon", "halo2_proofs?/multicore"]
 dev-graph = ["halo2_proofs?/dev-graph", "image", "plotters"]
 verifier-fingerprint = ["circuit", "halo2_proofs/unstable-verifier-fingerprint"]
 circuit-fixtures = ["circuit", "halo2_proofs/unstable-circuit-fixtures"]
-recovery-circuit = ["circuit", "dep:blake3", "halo2_gadgets/unstable-binary-circuits"]
+recovery-circuit = ["circuit", "dep:blake3", "halo2_gadgets/unstable-binary-circuits", "test-dependencies"]
 test-dependencies = ["proptest", "rand/std", "rand/std_rng"]
 zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroize"]
 # Sinsemilla's position-weighted tables, built on first use, covering Orchard Merkle messages.
 runtime-precomputation = ["sinsemilla/merkle-table"]
+
+[[example]]
+name = "transcribe_action_circuit"
+required-features = ["circuit"]
+
+[[example]]
+name = "transcribe_recovery_circuit"
+required-features = ["recovery-circuit"]
 
 [[bench]]
 name = "note_decryption"
@@ -142,7 +150,9 @@ debug = true
 debug = true
 
 [patch.crates-io]
-# The recovery circuit uses gadgets that are not in a published release.
-halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "b1b72b100f0809afc84e29f0d884f0c3e24c0396" }
-halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "b1b72b100f0809afc84e29f0d884f0c3e24c0396" }
-halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "b1b72b100f0809afc84e29f0d884f0c3e24c0396" }
+# The circuits declare their protocol-level values, and the transcription examples
+# render them to Lean, with APIs that are not in a published release. The recovery
+# circuit uses gadgets that are not in one either.
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "01ecc9309ce60de51e0cf991d0831e8b2c64de9a" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "01ecc9309ce60de51e0cf991d0831e8b2c64de9a" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "01ecc9309ce60de51e0cf991d0831e8b2c64de9a" }

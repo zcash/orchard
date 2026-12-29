@@ -183,3 +183,83 @@ impl RecoveryTree {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{leaf_digest, parent, Digest, Fp, FIELD_BYTES};
+    use ff::{Field, PrimeField};
+
+    /// The canonical encoding of a commitment followed by that of a rho.
+    fn leaf(cmx: Fp, rho: Fp) -> [u8; 2 * FIELD_BYTES] {
+        let mut encoded = [0; 2 * FIELD_BYTES];
+        encoded[..FIELD_BYTES].copy_from_slice(&cmx.to_repr());
+        encoded[FIELD_BYTES..].copy_from_slice(&rho.to_repr());
+        encoded
+    }
+
+    fn digest(hex: &str) -> Digest {
+        hex::decode(hex).unwrap().try_into().unwrap()
+    }
+
+    /// The hashes that `lean/Orchard/Spec/RehashedTree.lean` checks `rehashLeaf` and
+    /// `rehashNode` against, on the same inputs. A change to a value here is a change
+    /// to the `#guard` of that module that holds it.
+    #[test]
+    fn leaf_and_node_digests_are_those_of_the_lean_specification() {
+        let zero = leaf_digest(&leaf(Fp::ZERO, Fp::ZERO));
+        assert_eq!(
+            zero,
+            digest("49b1592242d1f094c4fa47256e80b33fa01a66d5aa8c7501d89cec5f0117c63d")
+        );
+        let small = leaf_digest(&leaf(Fp::ONE, Fp::from(2)));
+        assert_eq!(
+            small,
+            digest("07b2b8a24412bb55dba120dcdea8b98d1c467da1c15cfd9557ed892fd0c7c543")
+        );
+        // A commitment of `p - 1`, and a rho above `2^128`.
+        let rho = Fp::from_raw([
+            0x0fed_cba9_8765_4321,
+            0x0123_4567_89ab_cdef,
+            0x1122_3344_5566_7788,
+            0,
+        ]);
+        assert_eq!(
+            leaf_digest(&leaf(-Fp::ONE, rho)),
+            digest("52e9e8c8dea430de84a868ef04ffc7e9520626e3ec0f79ef23a2e428a1c92aa9")
+        );
+
+        // Levels of one and of two decimal digits, then the children in the other order.
+        for (level, expected) in [
+            (
+                0,
+                "a75a2dd2c0d6c2c0c4a4b89b4fd16981a9cb917793c8a11ca4305ffa40db2927",
+            ),
+            (
+                1,
+                "d90b4b05f939bc1713ec8febeec412149ff4bc4cdfbb4738edcc7e428e466a9d",
+            ),
+            (
+                9,
+                "6a4137c44531f8ab9e01d599423b289d9f7ccc8f854d9050084dd93597dd0b4d",
+            ),
+            (
+                10,
+                "8a182c26f09a392d64201830c08495138e835c0848e3c1f0716e4a7ed03ce399",
+            ),
+            (
+                31,
+                "4c9283caa292386e2b6374e407d40fd7e2beef0f2d33f989ae5a6587d01749b7",
+            ),
+        ] {
+            assert_eq!(
+                parent(level, zero, small),
+                digest(expected),
+                "level {level}"
+            );
+        }
+        assert_eq!(
+            parent(0, small, zero),
+            digest("3bfc9a84024d05e406907f422d5139c7579c16d76f5994724899b9f25f69efdc")
+        );
+    }
+}
