@@ -45,6 +45,8 @@ rand_core = { version = "0.10", default-features = false }
 blake2b_simd = { version = "1", default-features = false }
 blake2s_simd = { version = "1", default-features = false, optional = true }
 blake3 = { version = "1.8", optional = true }
+jubjub = { version = "0.11", optional = true }
+sapling = { package = "sapling-crypto", version = "0.10.1", optional = true, default-features = false }
 bitvec = { version = "1", default-features = false }
 incrementalmerkletree = "0.9.1"
 zcash_note_encryption = "0.5.1"
@@ -107,7 +109,7 @@ multicore = ["std", "dep:rayon", "halo2_proofs?/multicore"]
 dev-graph = ["halo2_proofs?/dev-graph", "image", "plotters"]
 verifier-fingerprint = ["circuit", "halo2_proofs/unstable-verifier-fingerprint"]
 circuit-fixtures = ["circuit", "halo2_proofs/unstable-circuit-fixtures"]
-recovery-circuit = ["circuit", "dep:blake2s_simd", "dep:blake3", "halo2_gadgets/unstable-binary-circuits"]
+recovery-circuit = ["circuit", "dep:blake2s_simd", "dep:blake3", "dep:jubjub", "dep:sapling", "halo2_gadgets/unstable-binary-circuits"]
 test-dependencies = ["proptest", "rand/std", "rand/std_rng"]
 zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroize"]
 # Sinsemilla's position-weighted tables, built on first use, covering Orchard Merkle messages.
@@ -145,6 +147,6 @@ debug = true
 [patch.crates-io]
 # The recovery circuits use gadgets that are not in a published release. Until
 # they land in zcash/halo2, they are on the valargroup fork.
-halo2_gadgets = { git = "https://github.com/valargroup/halo2.git", rev = "8b99d516f200bbb41e7d661e02f22610f2f8bf40" }
-halo2_poseidon = { git = "https://github.com/valargroup/halo2.git", rev = "8b99d516f200bbb41e7d661e02f22610f2f8bf40" }
-halo2_proofs = { git = "https://github.com/valargroup/halo2.git", rev = "8b99d516f200bbb41e7d661e02f22610f2f8bf40" }
+halo2_gadgets = { git = "https://github.com/valargroup/halo2.git", rev = "845d62db08d95d3b0d447d0ec850f53b6a31eb9d" }
+halo2_poseidon = { git = "https://github.com/valargroup/halo2.git", rev = "845d62db08d95d3b0d447d0ec850f53b6a31eb9d" }
+halo2_proofs = { git = "https://github.com/valargroup/halo2.git", rev = "845d62db08d95d3b0d447d0ec850f53b6a31eb9d" }

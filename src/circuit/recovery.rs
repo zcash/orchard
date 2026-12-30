@@ -39,6 +39,10 @@
 //! [`Config`], the key derivation, and the balance and anchor gates of this file.
 //! `closed_tree` is the tree that it reads, which hashes with BLAKE2s.
 //!
+//! `sapling_recovery` models a third statement, [SaplingRecovery], which does the same for
+//! the closed Sapling pool. It derives its own keys, over Jubjub, and shares the
+//! [`Config`], the balance and anchor gates, and `closed_tree`.
+//!
 //! The fixed bases, the Sinsemilla domains, the note and key types, `AddChip` and
 //! `assign_free_advice` come from the rest of the crate.
 //!
@@ -88,6 +92,7 @@
 //! [IronwoodJoinSplit]: https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/ironwood-joinsplit.html
 //! [OrchardRecovery]: https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/orchard-recovery.html
 //! [JoinSplit statement]: https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/ironwood-joinsplit.html#elliptic-curve-operations
+//! [SaplingRecovery]: https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/sapling-recovery.html
 //! [SinsemillaCommit]: https://zips.z.cash/protocol/protocol.pdf#concretesinsemillacommit
 //! [ZIP 2005]: https://zips.z.cash/zip-2005
 
@@ -140,6 +145,7 @@ mod note;
 mod orchard_recovery;
 mod payment;
 mod prf_expand;
+mod sapling_recovery;
 #[cfg(test)]
 mod testing;
 mod tree;

@@ -53,6 +53,7 @@ pub(super) struct Pool([u8; PERSONALIZATION_BYTES]);
 
 impl Pool {
     pub(super) const ORCHARD: Self = Self(*b"ZcashORC");
+    pub(super) const SAPLING: Self = Self(*b"ZcashSAP");
 
     /// The hash of `input` at `layer` and `position`.
     fn rehash(self, layer: u32, position: u32, input: &[u8]) -> Digest {
@@ -288,6 +289,14 @@ mod tests {
             [
                 197, 173, 89, 71, 252, 249, 75, 73, 104, 251, 243, 211, 27, 152, 190, 62, 119, 6,
                 83, 105, 110, 249, 157, 190, 176, 7, 137, 221, 167, 180, 5, 141,
+            ]
+        );
+        let sapling = leaves(&[(0, 32), (2, 32), (3, 52)]);
+        assert_eq!(
+            ClosedTree::build(Pool::SAPLING, &sapling).root(),
+            [
+                80, 111, 173, 5, 241, 10, 203, 236, 158, 69, 212, 59, 242, 134, 215, 247, 198, 203,
+                171, 164, 166, 63, 78, 190, 59, 189, 133, 101, 28, 157, 57, 97,
             ]
         );
     }

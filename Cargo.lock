@@ -8,7 +8,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5665045de74fda906c0abfaec40cf2551f88c34dccea869f3fe950dde7209764"
 dependencies = [
- "num-bigint 0.4.4",
+ "num-bigint 0.4.8",
  "num-integer",
  "num-traits",
 ]
@@ -304,6 +304,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "18f887f26229478dcd0e0d063566b51c68fb55a38fba21799c5f3371a74ec61f"
 dependencies = [
  "ff",
+ "group",
  "rand_core 0.10.1",
  "subtle",
  "zeroize",
@@ -943,7 +944,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "241afe8c15ffa21933eaefe8a563af36fd9fc98a3e8a044e8f7db52eb1fae3d8"
 dependencies = [
  "addchain",
- "num-bigint 0.4.4",
+ "num-bigint 0.4.8",
  "num-integer",
  "num-traits",
  "proc-macro2",
@@ -1168,7 +1169,7 @@ dependencies = [
 [[package]]
 name = "halo2_gadgets"
 version = "0.6.0"
-source = "git+https://github.com/valargroup/halo2.git?rev=8b99d516f200bbb41e7d661e02f22610f2f8bf40#8b99d516f200bbb41e7d661e02f22610f2f8bf40"
+source = "git+https://github.com/valargroup/halo2.git?rev=845d62db08d95d3b0d447d0ec850f53b6a31eb9d#845d62db08d95d3b0d447d0ec850f53b6a31eb9d"
 dependencies = [
  "arrayvec",
  "bitvec",
@@ -1177,7 +1178,7 @@ dependencies = [
  "group",
  "halo2_poseidon",
  "halo2_proofs",
- "num-bigint 0.4.4",
+ "num-bigint 0.4.8",
  "pasta_curves",
  "proptest",
  "rand 0.10.2",
@@ -1195,7 +1196,7 @@ checksum = "47716fe1ae67969c5e0b2ef826f32db8c3be72be325e1aa3c1951d06b5575ec5"
 [[package]]
 name = "halo2_poseidon"
 version = "0.2.1"
-source = "git+https://github.com/valargroup/halo2.git?rev=8b99d516f200bbb41e7d661e02f22610f2f8bf40#8b99d516f200bbb41e7d661e02f22610f2f8bf40"
+source = "git+https://github.com/valargroup/halo2.git?rev=845d62db08d95d3b0d447d0ec850f53b6a31eb9d#845d62db08d95d3b0d447d0ec850f53b6a31eb9d"
 dependencies = [
  "bitvec",
  "ff",
@@ -1206,7 +1207,7 @@ dependencies = [
 [[package]]
 name = "halo2_proofs"
 version = "0.4.2"
-source = "git+https://github.com/valargroup/halo2.git?rev=8b99d516f200bbb41e7d661e02f22610f2f8bf40#8b99d516f200bbb41e7d661e02f22610f2f8bf40"
+source = "git+https://github.com/valargroup/halo2.git?rev=845d62db08d95d3b0d447d0ec850f53b6a31eb9d#845d62db08d95d3b0d447d0ec850f53b6a31eb9d"
 dependencies = [
  "blake2b_simd",
  "ff",
@@ -1723,11 +1724,10 @@ checksum = "0676bb32a98c1a483ce53e500a81ad9c3d5b3f7c920c28c24e9cb0980d0b5bc8"
 
 [[package]]
 name = "num-bigint"
-version = "0.4.4"
+version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "608e7659b5c3d7cba262d894801b9ec9d00de989e8a82bd4bef91d08da45cdc0"
+checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
 dependencies = [
- "autocfg",
  "num-integer",
  "num-traits",
 ]
@@ -1789,7 +1789,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0638a1c9d0a3c0914158145bc76cff373a75a627e6ecbfb71cbe6f453a5a19b0"
 dependencies = [
  "autocfg",
- "num-bigint 0.4.4",
+ "num-bigint 0.4.8",
  "num-integer",
  "num-traits",
 ]
@@ -1863,6 +1863,7 @@ dependencies = [
  "image 0.25.8",
  "incrementalmerkletree",
  "inferno",
+ "jubjub",
  "lazy_static",
  "memuse",
  "nonempty",
@@ -1874,6 +1875,7 @@ dependencies = [
  "rand_core 0.10.1",
  "rayon",
  "reddsa",
+ "sapling-crypto",
  "serde",
  "shardtree",
  "sinsemilla",
@@ -2374,6 +2376,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "redjubjub"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19ff57b3369b472353110bea305ced2612a1380e2d2079dd26c200ed42064421"
+dependencies = [
+ "rand_core 0.10.1",
+ "reddsa",
+ "thiserror 2.0.18",
+ "zeroize",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2496,6 +2510,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "sapling-crypto"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e9623f928538199a2581e8eba16393dc15d09789de449f8c13e86024a02c9b2"
+dependencies = [
+ "aes",
+ "bitvec",
+ "blake2b_simd",
+ "blake2s_simd",
+ "bls12_381",
+ "corez",
+ "ff",
+ "fpe",
+ "getset",
+ "group",
+ "hex",
+ "incrementalmerkletree",
+ "jubjub",
+ "lazy_static",
+ "memuse",
+ "rand 0.10.2",
+ "rand_core 0.10.1",
+ "redjubjub",
+ "subtle",
+ "zcash_note_encryption",
+ "zcash_spec",
+ "zip32",
 ]
 
 [[package]]
