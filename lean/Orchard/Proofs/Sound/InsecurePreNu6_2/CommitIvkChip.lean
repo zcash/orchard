@@ -47,8 +47,7 @@ pieces are copied to, and the running sums are the cells of advice column 2 of `
 theorem Component.«sinsemilla.commit».contract {S : ℕ → Point} {Q R : Point}
     (tbl : HashToPoint.GeneratorTable S generatorTable)
     (hQ : coords Q =
-      (2593820817260930114322133467408868473290945477826616247349533151445648376562,
-       12214744946019415453501880094709511126888074367290315326445800415816181472958))
+      ((Generators.commitIvkQ.1 : Fp), (Generators.commitIvkQ.2 : Fp)))
     {n : Component.«sinsemilla.commit».Cells Fp}
     (h : Component.«sinsemilla.commit».Constraints n)
     (hR : MulFixed.FullWidth.Contract R
@@ -83,8 +82,7 @@ first region of `[r] R`, and the `x` cell of the result of the addition. -/
 theorem Namespace.«CommitIvk».contract {S : ℕ → Point} {Q R : Point}
     (tbl : HashToPoint.GeneratorTable S generatorTable)
     (hQ : coords Q =
-      (2593820817260930114322133467408868473290945477826616247349533151445648376562,
-       12214744946019415453501880094709511126888074367290315326445800415816181472958))
+      ((Generators.commitIvkQ.1 : Fp), (Generators.commitIvkQ.2 : Fp)))
     {n : Namespace.«CommitIvk».Cells Fp} (h : Namespace.«CommitIvk».Constraints n)
     (hR : MulFixed.FullWidth.Contract R
       (fun w : ℕ => n.«Hash ak||nk».«[r] R».«Full-width fixed-base mul (incomplete addition)».advice

@@ -27,7 +27,7 @@ namespace. Their regions are those of `Ivk/Regions.lean` and of the shared
 namespace Orchard.Circuit.FixedPostNu6_2
 open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc Halo2.Gadgets.Utilities
 open Halo2.Gadgets.Ecc.MulFixed (tableCoeff tableZ IsWindowTable)
-open Orchard.Proofs.Gadgets Orchard.Proofs.Gadgets.MulFixed
+open Orchard.Proofs Orchard.Proofs.Gadgets Orchard.Proofs.Gadgets.MulFixed
 
 namespace Ivk
 open Regions
@@ -56,8 +56,7 @@ theorem commitCells_constraints {w : Sinsemilla.Commit.Cells} {k : ℕ → Fp} {
     {a b c d : Fp}
     (g : Sinsemilla.Commit.Gates generatorTable (tableCoeff commitIvkRTable)
       (tableZ commitIvkRTable)
-      2593820817260930114322133467408868473290945477826616247349533151445648376562
-      12214744946019415453501880094709511126888074367290315326445800415816181472958
+      (Generators.commitIvkQ.1 : Fp) (Generators.commitIvkQ.2 : Fp)
       [(a, 25), (b, 1), (c, 24), (d, 1)] k out w) :
     Component.«sinsemilla.commit».Constraints (commitCells w k out) where
   «[r] R» :=
@@ -101,8 +100,7 @@ the window table `commitIvkRTable`, and the `Q` whose coordinates the shape of `
 fixes, make the namespace `CommitIvk`. -/
 theorem commitIvkCells_constraints {ak nk : Fp} {k : ℕ → Fp} {ivk : Fp} {w : CommitIvk.Cells}
     (g : CommitIvk.Gates generatorTable (tableCoeff commitIvkRTable) (tableZ commitIvkRTable)
-      2593820817260930114322133467408868473290945477826616247349533151445648376562
-      12214744946019415453501880094709511126888074367290315326445800415816181472958
+      (Generators.commitIvkQ.1 : Fp) (Generators.commitIvkQ.2 : Fp)
       ak nk k ivk w) :
     Namespace.«CommitIvk».Constraints (commitIvkCells ak nk k w) where
   «a» := ⟨⟩

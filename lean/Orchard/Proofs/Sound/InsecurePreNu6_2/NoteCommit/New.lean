@@ -47,8 +47,7 @@ advice column 7 of `M`. -/
 theorem Component.«sinsemilla.commit #2».contract {S : ℕ → Point} {Q R : Point}
     (tbl : HashToPoint.GeneratorTable S generatorTable)
     (hQ : coords Q =
-      (10629404576683096409262958701336170057000067777256141967953463442979689100381,
-       22898949290933268079297281211505753011910178734473470279111609228438645877859))
+      ((Generators.noteCommitQ.1 : Fp), (Generators.noteCommitQ.2 : Fp)))
     {n : Component.«sinsemilla.commit #2».Cells Fp} {instances : Nat → Nat → Fp}
     (h : Component.«sinsemilla.commit #2».Constraints n instances)
     (hR : MulFixed.FullWidth.Contract R

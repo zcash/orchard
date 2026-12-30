@@ -120,7 +120,7 @@ soundness theorem, and the completeness theorem. Its proofs are calls into
 | `Orchard/Proofs/Hypotheses.lean` | `NoExceptionalCase`, the hypothesis of the completeness theorems, and `ExceptAddressIntegrity`, the conditions of the statement other than diversified address integrity. |
 | `Orchard/Proofs/Inhabitant.lean` | A primary and an auxiliary input that satisfy the Action statement and `NoExceptionalCase`. It names no circuit: `Orchard/Proofs/<version>/Inhabitant.lean` proves that each version accepts the input. |
 | `Orchard/Proofs/Generators.lean` | `generators`, the generators with the coordinates that the implementation has, and what the proofs need of them: each window table is that of its base, and the coordinates of the Sinsemilla generators are those of points of the curve. |
-| `Orchard/Proofs/Generators/` | The coordinates of the Sinsemilla generators and starting points, and a certificate for the window table of each fixed base, each with the check that the kernel evaluates. Generated. |
+| `Orchard/Proofs/Generators/` | The coordinates of the Sinsemilla generators and starting points, and a certificate for the window table of each fixed base, each with the check that the kernel evaluates. The one place under `Orchard/Proofs/` that spells the coordinates of a fixed base or of a starting point: every other module names the definition here. Generated. |
 | `Orchard/Proofs/Connect.lean` | The command `action_circuit_view`, which defines `view` for a transcription. |
 | `Orchard/Proofs/Gadgets/` | What both directions use of the gadgets that are specific to Orchard: the `Contract`, `Constraints`, and `Gates` of `Commit^ivk` and `NoteCommit` (see "How a gadget of Orchard is stated"), the gates of the Action circuit itself (`CircuitChecks.lean`), the equivalences that carry the library's Sinsemilla and Merkle definitions to the statement's, and the window tables of the Orchard fixed bases. |
 | `Orchard/Proofs/<version>/` | What both directions use of one transcription, an input that its circuit accepts, and for `InsecurePreNu6_2` an input that it accepts and the Action statement does not (see "The shared modules of a version"). |
@@ -417,6 +417,9 @@ python3 scripts/check.py
 
 It runs the check of every script below, for every version, prints one line per
 check, and exits with a failure if any module is not what its script writes. It
+also fails if a module outside `Orchard/Proofs/Generators/` and the transcriptions
+spells a coordinate of a fixed base or of a starting point of a Sinsemilla hash,
+which only the modules of `Orchard/Proofs/Generators/` do. It
 does not check the transcriptions against the Rust circuits (see "Regenerating the
 transcriptions").
 
@@ -488,13 +491,21 @@ certificate when the library is built, so a table that is not the window table o
 its base fails the build. After a change to a fixed base or to a Sinsemilla
 constant, run the table scripts and then `generators_gen.py`.
 
+Every other module that states something of a fixed base or of a starting point
+names its definition under `Orchard/Proofs/Generators/`, such as
+`Generators.merkleCRHQ`, and spells no coordinate. The scripts of the generated
+modules read the coordinates of `Q` that a `hash_to_point` shape of the
+transcription fixes, and name the definition of `Generators/Sinsemilla.lean` that
+holds them; they fail if no one definition does. That the cells of a transcription
+hold those coordinates is checked where a proof reads the shape, by the kernel.
+
 ### The scripts
 
 `<version>` is `FixedPostNu6_2`, `InsecurePreNu6_2`, or `PostNu6_3`.
 
 | Script | Writes | Check |
 | --- | --- | --- |
-| `scripts/check.py` | Nothing. | Runs every check below, for every version. |
+| `scripts/check.py` | Nothing. | Runs every check below, for every version, and checks that only `Orchard/Proofs/Generators/` spells the coordinates of a generator. |
 | `scripts/proofgen/replay.py <target>` | Every module of `Orchard/Proofs/<target>/`, `Orchard/Proofs/Sound/<target>/`, and `Orchard/Proofs/Complete/<target>/` other than `View.lean`, `Inhabitant.lean`, `Counterexample.lean`, and the eight generated modules, from the three directories of `FixedPostNu6_2`. `<target>` is `InsecurePreNu6_2` or `PostNu6_3`. | `replay.py <target> --check`, which also fails if a directory of the target holds a module that is neither replayed, generated, nor one of those three. |
 | `scripts/proofgen/merkle_gen.py <version> .` | `Orchard/Proofs/<version>/MerkleLevels.lean`, the cells of every level of the Merkle path, and `Orchard/Proofs/Sound/<version>/Merkle/Levels.lean`, the contract of each level. | `merkle_gen.py <version> . --check`, which also checks the `Q` of the `MerkleCRH` hashes. |
 | `scripts/proofgen/sinsemilla_gen.py <version>` | `CommitIvkRows.lean` and `NoteCommit/Rows.lean` of `Orchard/Proofs/Sound/<version>/`: the rows of the `hash_to_point` regions of `Commit^ivk` and of the two note commitments, and the contract of each region. | `sinsemilla_gen.py --check <version>` |

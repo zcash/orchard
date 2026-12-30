@@ -3,6 +3,7 @@ module
 
 import Mathlib.Tactic.IntervalCases
 import Halo2.Proofs.Reading
+public import Orchard.Proofs.Generators.Sinsemilla
 public import Orchard.Proofs.Sound.PostNu6_3.SinsemillaChip
 
 /-!
@@ -29,7 +30,7 @@ the shape names.
 
 namespace Orchard.Circuit.PostNu6_3
 open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc Halo2.Gadgets.Sinsemilla
-open Halo2.Gadgets.Sinsemilla.HashToPoint
+open Halo2.Gadgets.Sinsemilla.HashToPoint Orchard.Proofs
 
 variable {r : Region Fp}
 
@@ -75,15 +76,13 @@ theorem Shape.«hash_to_point #3».q_s2 (h : Shape.«hash_to_point #3» r) : ∀
     h.«q_s2 = 1 #99», h.«q_s2 = 1 #100», h.«q_s2 between pieces #6», h.«q_s2 for final piece»]
 
 /-- A region of the shape establishes the contract of `hash_to_point`, when the
-lookup table holds the generators `S` and `Q` is the point whose coordinates the
-shape fixes. The pieces are the cells that the message pieces are copied to, the
+lookup table holds the generators `S` and `Q` is the point with the coordinates
+`Generators.noteCommitQ`, which the shape fixes. The pieces are the cells that the message pieces are copied to, the
 running sums are the cells of the column `z` on the rows of each piece, and the
 output is the final accumulator. -/
 theorem Shape.«hash_to_point #3».contract (h : Shape.«hash_to_point #3» r)
     {S : ℕ → Point} {Q : Point} (tbl : GeneratorTable S generatorTable)
-    (hQ : coords Q =
-      (10629404576683096409262958701336170057000067777256141967953463442979689100381,
-       22898949290933268079297281211505753011910178734473470279111609228438645877859)) :
+    (hQ : coords Q = ((Generators.noteCommitQ.1 : Fp), (Generators.noteCommitQ.2 : Fp))) :
     HashToPoint.Contract S Q
       [(Cell.«hash_to_point #3».«z_0 (copy of message piece)» r, 25),
        (Cell.«hash_to_point #3».«z_0 (copy of message piece) #1» r, 1),
@@ -102,13 +101,9 @@ theorem Shape.«hash_to_point #3».contract (h : Shape.«hash_to_point #3» r)
        (List.range' 83 25).map fun i : ℕ => r.advice 2 (i : ℤ),
        (List.range' 108 1).map fun i : ℕ => r.advice 2 (i : ℤ)]
       (Cell.«hash_to_point #3».«x_a #108» r, Cell.«hash_to_point #3».«y_a» r) :=
-  have hQ' : coords Q =
-      (((10629404576683096409262958701336170057000067777256141967953463442979689100381 : ℕ) : Fp),
-       ((22898949290933268079297281211505753011910178734473470279111609228438645877859 : ℕ) : Fp)) :=
-    hQ.trans (Prod.ext Nat.cast_ofNat.symm Nat.cast_ofNat.symm)
   Columns.contract (k := SinsemillaChip1.chip) [25, 1, 25, 6, 1, 25, 25, 1] (by decide) (by decide) tbl
-    (ne_zero_of_coords hQ' (by norm_num) (by norm_num [p])) h.«variable x_q» h.«fixed y_q»
-    (SinsemillaChip1.initialYQ h.«Initial y_Q @ 0») hQ' h.rowGates h.q_s2
+    (ne_zero_of_coords hQ (by decide) (by decide)) h.«variable x_q» h.«fixed y_q»
+    (SinsemillaChip1.initialYQ h.«Initial y_Q @ 0») hQ h.rowGates h.q_s2
 
 /-! ## The shape `hash_to_point #4` -/
 
@@ -152,15 +147,13 @@ theorem Shape.«hash_to_point #4».q_s2 (h : Shape.«hash_to_point #4» r) : ∀
     h.«q_s2 = 1 #99», h.«q_s2 = 1 #100», h.«q_s2 between pieces #6», h.«q_s2 for final piece»]
 
 /-- A region of the shape establishes the contract of `hash_to_point`, when the
-lookup table holds the generators `S` and `Q` is the point whose coordinates the
-shape fixes. The pieces are the cells that the message pieces are copied to, the
+lookup table holds the generators `S` and `Q` is the point with the coordinates
+`Generators.noteCommitQ`, which the shape fixes. The pieces are the cells that the message pieces are copied to, the
 running sums are the cells of the column `z` on the rows of each piece, and the
 output is the final accumulator. -/
 theorem Shape.«hash_to_point #4».contract (h : Shape.«hash_to_point #4» r)
     {S : ℕ → Point} {Q : Point} (tbl : GeneratorTable S generatorTable)
-    (hQ : coords Q =
-      (10629404576683096409262958701336170057000067777256141967953463442979689100381,
-       22898949290933268079297281211505753011910178734473470279111609228438645877859)) :
+    (hQ : coords Q = ((Generators.noteCommitQ.1 : Fp), (Generators.noteCommitQ.2 : Fp))) :
     HashToPoint.Contract S Q
       [(Cell.«hash_to_point #4».«z_0 (copy of message piece)» r, 25),
        (Cell.«hash_to_point #4».«z_0 (copy of message piece) #1» r, 1),
@@ -179,12 +172,8 @@ theorem Shape.«hash_to_point #4».contract (h : Shape.«hash_to_point #4» r)
        (List.range' 83 25).map fun i : ℕ => r.advice 7 (i : ℤ),
        (List.range' 108 1).map fun i : ℕ => r.advice 7 (i : ℤ)]
       (Cell.«hash_to_point #4».«x_a #108» r, Cell.«hash_to_point #4».«y_a» r) :=
-  have hQ' : coords Q =
-      (((10629404576683096409262958701336170057000067777256141967953463442979689100381 : ℕ) : Fp),
-       ((22898949290933268079297281211505753011910178734473470279111609228438645877859 : ℕ) : Fp)) :=
-    hQ.trans (Prod.ext Nat.cast_ofNat.symm Nat.cast_ofNat.symm)
   Columns.contract (k := SinsemillaChip2.chip) [25, 1, 25, 6, 1, 25, 25, 1] (by decide) (by decide) tbl
-    (ne_zero_of_coords hQ' (by norm_num) (by norm_num [p])) h.«variable x_q» h.«fixed y_q»
-    (SinsemillaChip2.initialYQ h.«Initial y_Q #1 @ 0») hQ' h.rowGates h.q_s2
+    (ne_zero_of_coords hQ (by decide) (by decide)) h.«variable x_q» h.«fixed y_q»
+    (SinsemillaChip2.initialYQ h.«Initial y_Q #1 @ 0») hQ h.rowGates h.q_s2
 
 end Orchard.Circuit.PostNu6_3

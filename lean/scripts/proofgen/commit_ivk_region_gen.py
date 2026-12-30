@@ -15,14 +15,18 @@ from its own transcription.
 The module holds, in the namespace `Orchard.Circuit.<Circuit>.Ivk.CommitHash`:
 
 - `region`, the region with given cells in the columns of the chip, by row, and the
-  `y`-coordinate of `Q` that the shape fixes in the cell of the fixed `y_Q`; and
+  `y`-coordinate of `Q` in the cell of the fixed `y_Q`; and
 - `region_shape`: such a region has the shape of the region `M` of the commitment of
   CommitIvk, when its columns satisfy `Halo2.Gadgets.Sinsemilla.HashToPoint.Gates` for the
-  numbers of words of the pieces and the coordinates of `Q` that the shape fixes, by
-  `Gates.region` and `Columns.RowGate.polys_enabled` of the halo2 library.
+  numbers of words of the pieces and the coordinates of `Q`, by `Gates.region` and
+  `Columns.RowGate.polys_enabled` of the halo2 library.
+
+The coordinates of `Q` are those that the shape fixes, which the module names by the
+definition of `Orchard/Proofs/Generators/Sinsemilla.lean` that holds them
+(`starting_point` of `sinsemilla_gen.py`).
 
 The module is generated because it spells what only the transcription knows: the columns
-of the chip, the numbers of words of the pieces, the coordinates of `Q`, and the name of
+of the chip, the numbers of words of the pieces, which starting point `Q` is, and the name of
 the `q_s2` cell of each row, which is named after its value and its number among the cells
 of that value, and so is no run of names that differ in one number.
 
@@ -47,6 +51,7 @@ module
 
 public import Orchard.Proofs.{circuit}.Cells
 public import Orchard.Proofs.{circuit}.Table
+public import Orchard.Proofs.Generators.Sinsemilla
 public import Halo2.Proofs.Assigning
 
 /-!
@@ -60,17 +65,18 @@ message of pieces of {words} words. The cells that the chip assigns satisfy `Gat
 in the proof that the namespace `CommitIvk` is satisfiable.
 
 `Ivk.CommitHash.region` is the region with given cells in the columns of the chip and
-the `y`-coordinate of `Q` that the shape fixes in the cell of the fixed `y_Q`, and
+the `y`-coordinate of `Q` in the cell of the fixed `y_Q`, and
 `Ivk.CommitHash.region_shape` proves the shape of it: the gate and the lookup of every
 row from `Gates.region` and `Columns.RowGate.polys_enabled` of the library, and the
 `q_s2` cell of every row from the field `q_s2` of `Gates`, each by the name of its field.
+The coordinates of `Q` are `Generators.{q}`, which the shape fixes.
 -/
 
 @[expose] public section
 
 namespace Orchard.Circuit.{circuit}
 open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc Halo2.Gadgets.Sinsemilla
-open Halo2.Gadgets.Sinsemilla.HashToPoint
+open Halo2.Gadgets.Sinsemilla.HashToPoint Orchard.Proofs
 
 namespace Ivk.CommitHash
 
@@ -84,13 +90,11 @@ def region (xa xp l1 l2 z q : ℕ → Fp) : Region Fp :=
 {fixed}
 
 /-- Columns that satisfy the gates of `hash_to_point`, for a message of pieces of
-{words} words and the `Q` whose coordinates the shape fixes, make a region
-of the shape `{shape}`. -/
+{words} words and the coordinates `Generators.{q}` of `Q`, which the
+shape fixes, make a region of the shape `{shape}`. -/
 theorem region_shape {{xa xp l1 l2 z q : ℕ → Fp}}
     (g : HashToPoint.Gates generatorTable [{ns}]
-      {xq}
-      {yq}
-      xa xp l1 l2 z q) :
+      (Generators.{q}.1 : Fp) (Generators.{q}.2 : Fp) xa xp l1 l2 z q) :
     Shape.«{shape}» (region xa xp l1 l2 z q) := by
   obtain ⟨hx, hinit, hg, -⟩ :=
     g.region (k := {chip}.chip) (r := region xa xp l1 l2 z q)
@@ -119,7 +123,7 @@ def render_module(circuit, d):
     XA, XP, Z, L1, L2, FQ, FY = columns[0]
     advice = {XA: "Column.rows xa", XP: "Column.rows xp", Z: "Column.rows z",
               L1: "Column.rows l1", L2: "Column.rows l2"}
-    fixed = {FQ: "Column.rows q", FY: "Column.cells [%d]" % d["yq"]}
+    fixed = {FQ: "Column.rows q", FY: "Column.cells [(Generators.%s.2 : Fp)]" % d["q"]}
     expect(len(advice) == 5 and len(fixed) == 2,
            "the shape `%s` does not keep its cells in columns of their own" % d["shape"])
 

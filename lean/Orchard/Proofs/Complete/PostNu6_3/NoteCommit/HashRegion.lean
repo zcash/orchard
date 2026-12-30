@@ -3,6 +3,7 @@ module
 
 public import Orchard.Proofs.PostNu6_3.Table
 public import Orchard.Proofs.PostNu6_3.Cells
+public import Orchard.Proofs.Generators.Sinsemilla
 public import Halo2.Proofs.Assigning
 
 /-!
@@ -30,7 +31,7 @@ it and `Gates.region` of the library, and the `q_s2` cell of every row from the 
 
 namespace Orchard.Circuit.PostNu6_3
 open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc Halo2.Gadgets.Sinsemilla
-open Halo2.Gadgets.Sinsemilla.HashToPoint
+open Halo2.Gadgets.Sinsemilla.HashToPoint Orchard.Proofs
 
 namespace NoteCommit
 
@@ -43,8 +44,7 @@ column 3. -/
 def oldHashRegion (xa xp l1 l2 z q : ℕ → Fp) : Region Fp :=
   Region.ofColumns
     [Column.rows xa, Column.rows xp, Column.rows z, Column.rows l1, Column.rows l2]
-    [Column.zero, Column.zero, Column.zero,
-     Column.cells [((22898949290933268079297281211505753011910178734473470279111609228438645877859 : ℕ) : Fp)],
+    [Column.zero, Column.zero, Column.zero, Column.cells [(Generators.noteCommitQ.2 : Fp)],
      Column.zero, Column.zero, Column.zero, Column.zero, Column.zero, Column.zero, Column.zero,
      Column.zero, Column.rows q]
 
@@ -57,13 +57,12 @@ theorem oldHashRegion_row {r : Region Fp} {o : ℤ} {on : List ℕ} (hs : 25 ∈
   exact (g.polys_enabled hs).lookup
 
 /-- Columns that satisfy the gates of `hash_to_point`, for a message of pieces of
-25, 1, 25, 6, 1, 25, 25, and 1 words and the `Q` whose coordinates the shape fixes,
-make a region of the shape `hash_to_point #3`. -/
+25, 1, 25, 6, 1, 25, 25, and 1 words and the coordinates
+`Generators.noteCommitQ` of `Q`, which the shape fixes, make a region of the shape
+`hash_to_point #3`. -/
 theorem oldHashRegion_shape {xa xp l1 l2 z q : ℕ → Fp}
     (g : HashToPoint.Gates generatorTable [25, 1, 25, 6, 1, 25, 25, 1]
-      ((10629404576683096409262958701336170057000067777256141967953463442979689100381 : ℕ) : Fp)
-      ((22898949290933268079297281211505753011910178734473470279111609228438645877859 : ℕ) : Fp)
-      xa xp l1 l2 z q) :
+      (Generators.noteCommitQ.1 : Fp) (Generators.noteCommitQ.2 : Fp) xa xp l1 l2 z q) :
     Shape.«hash_to_point #3» (oldHashRegion xa xp l1 l2 z q) := by
   obtain ⟨hx, hinit, hg, -⟩ := g.region (k := SinsemillaChip1.chip) (r := oldHashRegion xa xp l1 l2 z q)
     (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) rfl
@@ -196,9 +195,8 @@ def newHashRegion (xa xp l1 l2 z q : ℕ → Fp) : Region Fp :=
     [Column.zero, Column.zero, Column.zero, Column.zero, Column.zero, Column.rows xa,
      Column.rows xp, Column.rows z, Column.rows l1, Column.rows l2]
     [Column.zero, Column.zero, Column.zero, Column.zero,
-     Column.cells [((22898949290933268079297281211505753011910178734473470279111609228438645877859 : ℕ) : Fp)],
-     Column.zero, Column.zero, Column.zero, Column.zero, Column.zero, Column.zero, Column.zero,
-     Column.zero, Column.rows q]
+     Column.cells [(Generators.noteCommitQ.2 : Fp)], Column.zero, Column.zero, Column.zero,
+     Column.zero, Column.zero, Column.zero, Column.zero, Column.zero, Column.rows q]
 
 /-- The gate and the lookup of `SinsemillaChip2` on a row that enables their selector, from
 what `Columns.RowGate` states of the row. -/
@@ -209,13 +207,12 @@ theorem newHashRegion_row {r : Region Fp} {o : ℤ} {on : List ℕ} (hs : 29 ∈
   exact (g.polys_enabled hs).lookup
 
 /-- Columns that satisfy the gates of `hash_to_point`, for a message of pieces of
-25, 1, 25, 6, 1, 25, 25, and 1 words and the `Q` whose coordinates the shape fixes,
-make a region of the shape `hash_to_point #4`. -/
+25, 1, 25, 6, 1, 25, 25, and 1 words and the coordinates
+`Generators.noteCommitQ` of `Q`, which the shape fixes, make a region of the shape
+`hash_to_point #4`. -/
 theorem newHashRegion_shape {xa xp l1 l2 z q : ℕ → Fp}
     (g : HashToPoint.Gates generatorTable [25, 1, 25, 6, 1, 25, 25, 1]
-      ((10629404576683096409262958701336170057000067777256141967953463442979689100381 : ℕ) : Fp)
-      ((22898949290933268079297281211505753011910178734473470279111609228438645877859 : ℕ) : Fp)
-      xa xp l1 l2 z q) :
+      (Generators.noteCommitQ.1 : Fp) (Generators.noteCommitQ.2 : Fp) xa xp l1 l2 z q) :
     Shape.«hash_to_point #4» (newHashRegion xa xp l1 l2 z q) := by
   obtain ⟨hx, hinit, hg, -⟩ := g.region (k := SinsemillaChip2.chip) (r := newHashRegion xa xp l1 l2 z q)
     (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) rfl

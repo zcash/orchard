@@ -38,10 +38,7 @@ variable {r : Region Fp}
 /-- The point `Q` of the Merkle hash is not the identity, by its coordinates. -/
 theorem merkleCRHQ_ne_zero {params : Params} (consts : MerkleConstants params) :
     params.merkleCRHQ ≠ 0 :=
-  ne_zero_of_coords
-    (x := 9991206725476878888751475603038274618448000607209514551456795194094072219296)
-    (y := 24209798415301550423396126020228723009317736024280831393239261884225294625378)
-    (by exact_mod_cast consts.merkleCRHQ) (by norm_num) (by norm_num [p])
+  ne_zero_of_coords consts.merkleCRHQ (by decide) (by decide)
 
 /-! ## The shape `hash_to_point`, of the first chip -/
 

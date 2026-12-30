@@ -3,6 +3,7 @@ module
 
 public import Orchard.Proofs.InsecurePreNu6_2.Cells
 public import Orchard.Proofs.InsecurePreNu6_2.Table
+public import Orchard.Proofs.Generators.Sinsemilla
 public import Halo2.Proofs.Assigning
 
 /-!
@@ -14,8 +15,8 @@ which `SinsemillaChip::hash_to_point` lays out. The cells that the chip assigns 
 `Gates` (`HashToPoint.assignment_gates`), so this is the step from the instruction to
 its region.
 
-`xQ` and `yQ` are the coordinates of `Q("z.cash:Orchard-MerkleCRH")` that the shapes
-fix. In the namespace of each chip, `hashRegion` is the region with given cells in the
+`xQ` and `yQ` are the coordinates `Generators.merkleCRHQ` of `Q`, which the shapes fix. In
+the namespace of each chip, `hashRegion` is the region with given cells in the
 columns of the chip and `yQ` in the cell of the fixed `y_Q`, and `hashRegion_shape`
 proves the shape of it: the gate and the lookup of every row from `Gates.region` and
 `Columns.RowGate.polys_enabled` of the library, and the `q_s2` cell of every row from
@@ -26,15 +27,13 @@ the field `q_s2` of `Gates`, each by the name of its field.
 
 namespace Orchard.Circuit.InsecurePreNu6_2.MerklePath
 open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc Halo2.Gadgets.Sinsemilla
-open Halo2.Gadgets.Sinsemilla.HashToPoint
+open Halo2.Gadgets.Sinsemilla.HashToPoint Orchard.Proofs
 
-/-- The `x`-coordinate of `Q` that the `hash_to_point` shapes of the path fix. -/
-abbrev xQ : Fp :=
-  9991206725476878888751475603038274618448000607209514551456795194094072219296
+/-- The `x`-coordinate of `Q`, which the `hash_to_point` shapes of the path fix. -/
+abbrev xQ : Fp := Generators.merkleCRHQ.1
 
-/-- The `y`-coordinate of `Q` that the `hash_to_point` shapes of the path fix. -/
-abbrev yQ : Fp :=
-  24209798415301550423396126020228723009317736024280831393239261884225294625378
+/-- The `y`-coordinate of `Q`, which the `hash_to_point` shapes of the path fix. -/
+abbrev yQ : Fp := Generators.merkleCRHQ.2
 
 namespace Chip1
 

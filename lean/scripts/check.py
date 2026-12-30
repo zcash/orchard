@@ -20,6 +20,11 @@ exits with status 1 if any of them fails, after running them all:
   `Orchard/Proofs/Generators/` are what the tables, the lookup table of the
   transcription, and the Rust constants render to.
 
+It also checks that no module under `Orchard/` other than those of
+`Orchard/Proofs/Generators/` and the transcriptions of `Orchard/Circuit/` spells a
+coordinate of a fixed base or of a starting point of a Sinsemilla hash: each names the
+definition of `Orchard/Proofs/Generators/` that holds it.
+
 Whether a table is the window table of its base is not checked here: the Lean kernel
 evaluates the certificates when the library is built.
 
@@ -27,12 +32,15 @@ It does not check the transcriptions themselves against the Rust circuits: for t
 the example `transcribe_action_circuit` with `--check` (see `lean/README.md`).
 """
 import os
+import re
 import subprocess
 import sys
 
 LEAN = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CIRCUITS = ("FixedPostNu6_2", "InsecurePreNu6_2", "PostNu6_3")
 TABLES = "Orchard/Proofs/Gadgets/MulFixed/"
+GENERATORS = "Orchard/Proofs/Generators/"
+TRANSCRIPTIONS = "Orchard/Circuit/"
 
 
 def commands():
@@ -55,6 +63,43 @@ def commands():
     yield ["generators_gen.py", "--check"]
 
 
+def generator_coordinates():
+    """The coordinates of every fixed base and of every starting point, each with the
+    module of `GENERATORS` that defines it."""
+    found = {}
+    directory = os.path.join(LEAN, GENERATORS)
+    for name in sorted(os.listdir(directory)):
+        with open(os.path.join(directory, name), encoding="utf-8") as file:
+            text = file.read()
+        points = re.findall(r"base := \((\d+), (\d+)\)", text)
+        points += re.findall(r"^def \w+ : ℕ × ℕ :=\n  \((\d+),\n   (\d+)\)$", text,
+                             re.MULTILINE)
+        for point in points:
+            for coordinate in point:
+                found[coordinate] = GENERATORS + name
+    return found
+
+
+def restated_generators():
+    """A line for each module that spells a coordinate that a module of `GENERATORS`
+    defines."""
+    coordinates = generator_coordinates()
+    if len(coordinates) != 18:
+        return ["expected the coordinates of six fixed bases and three starting points "
+                "under %s, found %d numbers" % (GENERATORS, len(coordinates))]
+    lines = []
+    for directory, _, names in sorted(os.walk(os.path.join(LEAN, "Orchard"))):
+        for name in sorted(names):
+            path = os.path.relpath(os.path.join(directory, name), LEAN)
+            if not name.endswith(".lean") or path.startswith((GENERATORS, TRANSCRIPTIONS)):
+                continue
+            with open(os.path.join(LEAN, path), encoding="utf-8") as file:
+                numbers = set(re.findall(r"\d+", file.read()))
+            for module in sorted({coordinates[n] for n in numbers & set(coordinates)}):
+                lines.append("%s spells a coordinate that %s defines" % (path, module))
+    return lines
+
+
 def main():
     failed = []
     for command in commands():
@@ -68,6 +113,14 @@ def main():
             failed.append(label)
             print("FAILED  " + label)
             sys.stdout.write(result.stdout + result.stderr)
+    label = "no generator is restated"
+    restated = restated_generators()
+    if restated:
+        failed.append(label)
+        print("FAILED  " + label)
+        print("\n".join(restated))
+    else:
+        print("ok      " + label)
     if failed:
         sys.exit("%d of the checks failed" % len(failed))
     print("every generated and replayed module is up to date")

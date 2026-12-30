@@ -28,8 +28,10 @@ each shape, as lemmas of the shape:
   cells of the shape by name.
 
 The modules are generated because they spell what only the transcription knows: the
-numbers of words of the pieces, the coordinates of `Q`, and the names of the cells of the
-pieces and of the output, which carry the numbers of the transcriber. The gate and the
+numbers of words of the pieces, which starting point `Q` is, and the names of the cells of
+the pieces and of the output, which carry the numbers of the transcriber. No module spells
+the coordinates of `Q`: it names the definition of
+`Orchard/Proofs/Generators/Sinsemilla.lean` that holds the coordinates that the shape fixes. The gate and the
 lookup of a row are fields named after the offset of the row, so `rowGates` reads them all
 with one `each_field`. The `q_s2` cell of a row is named after its value and its number
 among the cells of that value, which is no run of names that differ in one number, so
@@ -48,6 +50,8 @@ Everything is read from the transcription.
   `Orchard/Proofs/<Circuit>/Cells.lean`, the number of rows, the `q_s2` cell of each row and its value
   (which gives the message pieces), the coordinates of `Q`, and the names of the cells of
   the pieces and of the output (from their columns and rows).
+- The coordinates of `Q` must be those of exactly one definition of
+  `Orchard/Proofs/Generators/Sinsemilla.lean`, which `generators_gen.py` writes.
 
 With `--check`, nothing is written: the exit code is 1 if a file is not what the
 transcription renders to. The exit code is 2 if the transcription is not of the form that
@@ -73,6 +77,9 @@ CHIPS = {
     (5, 6, 7, 8, 9, 13, 4): ("SinsemillaChip2", 29),
 }
 
+# The module that defines the coordinates of each starting point of a Sinsemilla hash.
+GENERATORS = LEAN / "Orchard" / "Proofs" / "Generators" / "Sinsemilla.lean"
+
 # The numbers of words of the message pieces of the two gadgets.
 COMMIT_IVK = [25, 1, 24, 1]
 NOTE_COMMIT = [25, 1, 25, 6, 1, 25, 25, 1]
@@ -86,6 +93,19 @@ def expect(condition, message):
     """Raises `TranscriptionError` with the message unless the condition holds."""
     if not condition:
         raise TranscriptionError(message)
+
+
+def starting_point(shape, xq, yq):
+    """The name of the definition of `GENERATORS` that holds the coordinates of `Q` that a
+    shape fixes."""
+    expect(GENERATORS.exists(), "%s does not exist" % GENERATORS)
+    points = re.findall(r"^def (\w+) : ℕ × ℕ :=\n  \((\d+),\n   (\d+)\)$",
+                        GENERATORS.read_text(encoding="utf-8"), re.MULTILINE)
+    found = [name for name, x, y in points if (int(x), int(y)) == (xq, yq)]
+    expect(len(found) == 1,
+           "the shape `%s` fixes a `Q` whose coordinates %d definitions of %s hold"
+           % (shape, len(found), GENERATORS.relative_to(LEAN)))
+    return found[0]
 
 
 # Reading a transcription.
@@ -244,6 +264,7 @@ def read_hash_shape(lines, shape):
             start = i + 1
     return dict(
         shape=shape, gsin=gsin, lk=lk, rows=rows, chip=chip, Z=Z, FQ=FQ, xq=xq, yq=yq,
+        q=starting_point(shape, xq, yq),
         xq_field=xq_field, yq_field=yq_field, init_field=init_field,
         pieces=pieces, q_fields=[name for name, _ in q],
         piece_cells=[cell_at(cells, shape, "advice", Z, s) for s, _ in pieces],
@@ -273,26 +294,20 @@ theorem Shape.«{shape}».q_s2 (h : Shape.«{shape}» r) : ∀ i : ℕ, i < {row
 {q_terms}]
 
 /-- A region of the shape establishes the contract of `hash_to_point`, when the
-lookup table holds the generators `S` and `Q` is the point whose coordinates the
-shape fixes. The pieces are the cells that the message pieces are copied to, the
+lookup table holds the generators `S` and `Q` is the point with the coordinates
+`Generators.{q}`, which the shape fixes. The pieces are the cells that the message pieces are copied to, the
 running sums are the cells of the column `z` on the rows of each piece, and the
 output is the final accumulator. -/
 theorem Shape.«{shape}».contract (h : Shape.«{shape}» r)
     {{S : ℕ → Point}} {{Q : Point}} (tbl : GeneratorTable S generatorTable)
-    (hQ : coords Q =
-      ({xq},
-       {yq})) :
+    (hQ : coords Q = ((Generators.{q}.1 : Fp), (Generators.{q}.2 : Fp))) :
     HashToPoint.Contract S Q
       [{piece_list}]
       [{sum_list}]
       ({out}) :=
-  have hQ' : coords Q =
-      ((({xq} : ℕ) : Fp),
-       (({yq} : ℕ) : Fp)) :=
-    hQ.trans (Prod.ext Nat.cast_ofNat.symm Nat.cast_ofNat.symm)
   Columns.contract (k := {chip}.chip) [{ns}] (by decide) (by decide) tbl
-    (ne_zero_of_coords hQ' (by norm_num) (by norm_num [p])) h.«{xq_field}» h.«{yq_field}»
-    ({chip}.initialYQ h.«{init_field}») hQ' h.rowGates h.q_s2
+    (ne_zero_of_coords hQ (by decide) (by decide)) h.«{xq_field}» h.«{yq_field}»
+    ({chip}.initialYQ h.«{init_field}») hQ h.rowGates h.q_s2
 """
 
 
@@ -350,6 +365,7 @@ module
 
 import Mathlib.Tactic.IntervalCases
 import Halo2.Proofs.Reading
+public import Orchard.Proofs.Generators.Sinsemilla
 public import Orchard.Proofs.Sound.{circuit}.SinsemillaChip
 
 /-!
@@ -373,7 +389,7 @@ the shape names.
 
 namespace Orchard.Circuit.{circuit}
 open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc Halo2.Gadgets.Sinsemilla
-open Halo2.Gadgets.Sinsemilla.HashToPoint
+open Halo2.Gadgets.Sinsemilla.HashToPoint Orchard.Proofs
 
 variable {{r : Region Fp}}
 {sections}

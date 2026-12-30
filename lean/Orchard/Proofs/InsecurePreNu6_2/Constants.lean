@@ -2,6 +2,7 @@
 module
 
 public import Orchard.Proofs.InsecurePreNu6_2.Table
+public import Orchard.Proofs.Generators.Sinsemilla
 public import Orchard.Proofs.Gadgets.MulFixed.CommitIvkR
 public import Orchard.Proofs.Gadgets.MulFixed.NoteCommitR
 public import Orchard.Proofs.Gadgets.MulFixed.NullifierK
@@ -23,6 +24,11 @@ transcription fixes are the ones derived from `params`. It is a closed statement
 it mentions no assignment. `Orchard/Proofs/InsecurePreNu6_2/Generators.lean` proves it
 of the generators whose coordinates the implementation has.
 
+No number of a generator is spelled here. The coordinates of each starting point are
+those of its definition in `Orchard/Proofs/Generators/Sinsemilla.lean`, and each window
+table is that of `Orchard/Proofs/Gadgets/MulFixed`. A proof that reads a
+`hash_to_point` region checks that its cells hold those coordinates.
+
 `Constants` gathers one hypothesis for each gadget: `MerkleConstants`,
 `CommitIvkConsts`, `NoteCommitConsts`, `ValueCommitConsts`, and the window tables of
 the nullifier base and of the spend authorization base.
@@ -32,7 +38,7 @@ the nullifier base and of the spend authorization base.
 
 namespace Orchard.Circuit.InsecurePreNu6_2
 open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc Halo2.Gadgets.Ecc.MulFixed
-open Orchard.Spec Orchard.Proofs.Gadgets.MulFixed
+open Orchard.Spec Orchard.Proofs Orchard.Proofs.Gadgets.MulFixed
 
 /-- The circuit's lookup table holds the Sinsemilla generators of `params`: it is the
 generator table of `Halo2.Gadgets.Sinsemilla.HashToPoint` for `params.sinsemillaS`. -/
@@ -49,36 +55,34 @@ theorem fullGeneratorTable {params : Params} (c : SinsemillaConstants params) :
   Sinsemilla.HashToPoint.fullGeneratorTable_of_words c rangeWords_fullRangeTable
 
 /-- The constants of the Merkle gadget are those of `params`: the lookup table holds
-the Sinsemilla generators, and the cells that the `hash_to_point` regions of the
-Merkle path fix hold the coordinates of `Q("z.cash:Orchard-MerkleCRH")`. -/
+the Sinsemilla generators, and `Q("z.cash:Orchard-MerkleCRH")` has the coordinates
+`Generators.merkleCRHQ`, which the `hash_to_point` regions of the Merkle path fix. -/
 structure MerkleConstants (params : Params) : Prop where
   table : SinsemillaConstants params
   merkleCRHQ : coords params.merkleCRHQ =
-    (9991206725476878888751475603038274618448000607209514551456795194094072219296,
-     24209798415301550423396126020228723009317736024280831393239261884225294625378)
+    ((Generators.merkleCRHQ.1 : Fp), (Generators.merkleCRHQ.2 : Fp))
 
 /-- The constants of the CommitIvk gadget are those of `params`. -/
 structure CommitIvkConsts (params : Params) : Prop where
   /-- The lookup table holds the Sinsemilla generators. -/
   table : SinsemillaConstants params
-  /-- The cells that the `hash_to_point` region of CommitIvk fixes hold the
-  coordinates of `Q("z.cash:Orchard-CommitIvk-M")`. -/
+  /-- `Q("z.cash:Orchard-CommitIvk-M")` has the coordinates `Generators.commitIvkQ`,
+  which the `hash_to_point` region of CommitIvk fixes. -/
   commitIvkQ : coords params.commitIvkQ =
-    (2593820817260930114322133467408868473290945477826616247349533151445648376562,
-     12214744946019415453501880094709511126888074367290315326445800415816181472958)
+    ((Generators.commitIvkQ.1 : Fp), (Generators.commitIvkQ.2 : Fp))
   /-- `commitIvkRTable` is the 85-window table of the randomness base. -/
   commitIvkR : IsWindowTable 84 params.commitIvkR commitIvkRTable
 
 /-- The constants of the NoteCommit gadgets are those of `params`: the lookup table
-holds the Sinsemilla generators, the cells that the `hash_to_point` regions of the two
-note commitments fix hold the coordinates of `Q("z.cash:Orchard-NoteCommit-M")`, and
+holds the Sinsemilla generators, `Q("z.cash:Orchard-NoteCommit-M")` has the coordinates
+`Generators.noteCommitQ`, which the `hash_to_point` regions of the two note commitments
+fix, and
 `noteCommitRTable`, the numbers the fixed-base multiplications fix, is a window table
 of `GroupHash^ℙ("z.cash:Orchard-NoteCommit-r", "")`. -/
 structure NoteCommitConsts (params : Params) : Prop where
   table : SinsemillaConstants params
   noteCommitQ : coords params.noteCommitQ =
-    (10629404576683096409262958701336170057000067777256141967953463442979689100381,
-     22898949290933268079297281211505753011910178734473470279111609228438645877859)
+    ((Generators.noteCommitQ.1 : Fp), (Generators.noteCommitQ.2 : Fp))
   r : IsWindowTable 84 params.noteCommitR noteCommitRTable
 
 /-- The fixed cells of the regions that compute `cv_net` are the window tables of the

@@ -22,6 +22,9 @@ so the proof names the field of each row.
 Everything is read from the transcription: the two shapes are those of the field `M`
 of the components `sinsemilla.commit` whose message has the pieces of NoteCommit, in
 the order the transcription defines them, which is the old note and then the new one.
+The coordinates of `Q` that a shape fixes are named by the definition of
+`Orchard/Proofs/Generators/Sinsemilla.lean` that holds them (`starting_point` of
+`sinsemilla_gen.py`).
 
 With `--check`, nothing is written: the exit code is 1 if the file is not what the
 transcription renders to. The exit code is 2 if the transcription is not of the form
@@ -63,13 +66,12 @@ theorem {name}_row {{r : Region Fp}} {{o : ℤ}} {{on : List ℕ}} (hs : {sel} �
   exact (g.polys_enabled hs).lookup
 
 /-- Columns that satisfy the gates of `hash_to_point`, for a message of pieces of
-{listed} words and the `Q` whose coordinates the shape fixes,
-make a region of the shape `{shape}`. -/
+{listed} words and the coordinates
+`Generators.{q}` of `Q`, which the shape fixes, make a region of the shape
+`{shape}`. -/
 theorem {name}_shape {{xa xp l1 l2 z q : ℕ → Fp}}
     (g : HashToPoint.Gates generatorTable [{ns}]
-      (({xq} : ℕ) : Fp)
-      (({yq} : ℕ) : Fp)
-      xa xp l1 l2 z q) :
+      (Generators.{q}.1 : Fp) (Generators.{q}.2 : Fp) xa xp l1 l2 z q) :
     Shape.«{shape}» ({name} xa xp l1 l2 z q) := by
   obtain ⟨hx, hinit, hg, -⟩ := g.region (k := {chip}.chip) (r := {name} xa xp l1 l2 z q)
     (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) rfl
@@ -89,6 +91,7 @@ module
 
 public import Orchard.Proofs.{circuit}.Table
 public import Orchard.Proofs.{circuit}.Cells
+public import Orchard.Proofs.Generators.Sinsemilla
 public import Halo2.Proofs.Assigning
 
 /-!
@@ -113,7 +116,7 @@ it and `Gates.region` of the library, and the `q_s2` cell of every row from the 
 
 namespace Orchard.Circuit.{circuit}
 open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc Halo2.Gadgets.Sinsemilla
-open Halo2.Gadgets.Sinsemilla.HashToPoint
+open Halo2.Gadgets.Sinsemilla.HashToPoint Orchard.Proofs
 
 namespace NoteCommit
 {sections}
@@ -144,7 +147,7 @@ def render_section(name, note, d):
               "the shape `%s` is not on the columns of `%s`" % (d["shape"], d["chip"]))
     advice = {XA: "Column.rows xa", XP: "Column.rows xp", Z: "Column.rows z",
               L1: "Column.rows l1", L2: "Column.rows l2"}
-    fixed = {FQ: "Column.rows q", FY: "Column.cells [((%d : ℕ) : Fp)]" % d["yq"]}
+    fixed = {FQ: "Column.rows q", FY: "Column.cells [(Generators.%s.2 : Fp)]" % d["q"]}
     return SECTION.format(
         name=name, note=note, XA=XA, XP=XP, L1=L1, L2=L2, FY=FY,
         sel=sg.CHIPS[XA, XP, Z, L1, L2, FQ, FY][1],

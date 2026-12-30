@@ -35,7 +35,7 @@ namespace Orchard.Circuit.InsecurePreNu6_2
 open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc Halo2.Gadgets.Utilities
 open Halo2.Gadgets.Ecc.MulFixed (tableCoeff tableZ)
 open Orchard.Proofs.Gadgets.MulFixed (noteCommitRTable)
-open Orchard.Spec
+open Orchard.Spec Orchard.Proofs
 
 namespace NoteCommit
 open Regions
@@ -57,8 +57,7 @@ theorem oldCommitCells_constraints {w : Sinsemilla.Commit.Cells} {k : ℕ → Fp
     {a b c d e f g h : Fp}
     (gc : Sinsemilla.Commit.Gates generatorTable (tableCoeff noteCommitRTable)
       (tableZ noteCommitRTable)
-      ((10629404576683096409262958701336170057000067777256141967953463442979689100381 : ℕ) : Fp)
-      ((22898949290933268079297281211505753011910178734473470279111609228438645877859 : ℕ) : Fp)
+      (Generators.noteCommitQ.1 : Fp) (Generators.noteCommitQ.2 : Fp)
       [(a, 25), (b, 1), (c, 25), (d, 6), (e, 1), (f, 25), (g, 25), (h, 1)] k out w) :
     Component.«sinsemilla.commit #1».Constraints (oldCommitCells w k out) where
   «[r] R» := blindCells_constraints gc.blind
@@ -115,8 +114,7 @@ theorem oldCells_constraints {w : GadgetCells} {gd pkd : Fp × Fp} {v rho psi : 
     {k : ℕ → Fp} {cm : Fp × Fp}
     (g : Orchard.Proofs.Gadgets.NoteCommit.Gates generatorTable (tableCoeff noteCommitRTable)
       (tableZ noteCommitRTable)
-      ((10629404576683096409262958701336170057000067777256141967953463442979689100381 : ℕ) : Fp)
-      ((22898949290933268079297281211505753011910178734473470279111609228438645877859 : ℕ) : Fp)
+      (Generators.noteCommitQ.1 : Fp) (Generators.noteCommitQ.2 : Fp)
       gd pkd v rho psi k cm w) :
     Namespace.«g★_d || pk★_d || i2lebsp_{64}(v) || i2lebsp_{255}(rho) || i2lebsp_{255}(psi)».Constraints
       (oldCells w gd pkd v rho psi k cm) where
@@ -271,11 +269,7 @@ theorem noteCommitOld_complete (params : Params) (consts : NoteCommitConsts para
       (psi := psi) (fullGeneratorTable consts.table) consts.r order hv hrcm (fun _ _ => rfl)
       (ne_of_eq_of_ne hcm (Option.some_ne_none cm))
   obtain rfl : cm' = cm := Option.some.inj (hcm'.symm.trans hcm)
-  have hQ : coords params.noteCommitQ =
-      (((10629404576683096409262958701336170057000067777256141967953463442979689100381 : ℕ) : Fp),
-       ((22898949290933268079297281211505753011910178734473470279111609228438645877859 : ℕ) : Fp)) :=
-    consts.noteCommitQ.trans (Prod.ext Nat.cast_ofNat.symm Nat.cast_ofNat.symm)
-  rw [hQ] at g
+  rw [consts.noteCommitQ] at g
   exact ⟨_, NoteCommit.oldCells_constraints g,
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, rfl⟩⟩
 

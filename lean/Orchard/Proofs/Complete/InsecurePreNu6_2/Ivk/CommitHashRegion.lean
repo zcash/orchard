@@ -3,6 +3,7 @@ module
 
 public import Orchard.Proofs.InsecurePreNu6_2.Cells
 public import Orchard.Proofs.InsecurePreNu6_2.Table
+public import Orchard.Proofs.Generators.Sinsemilla
 public import Halo2.Proofs.Assigning
 
 /-!
@@ -16,17 +17,18 @@ message of pieces of 25, 1, 24, and 1 words. The cells that the chip assigns sat
 in the proof that the namespace `CommitIvk` is satisfiable.
 
 `Ivk.CommitHash.region` is the region with given cells in the columns of the chip and
-the `y`-coordinate of `Q` that the shape fixes in the cell of the fixed `y_Q`, and
+the `y`-coordinate of `Q` in the cell of the fixed `y_Q`, and
 `Ivk.CommitHash.region_shape` proves the shape of it: the gate and the lookup of every
 row from `Gates.region` and `Columns.RowGate.polys_enabled` of the library, and the
 `q_s2` cell of every row from the field `q_s2` of `Gates`, each by the name of its field.
+The coordinates of `Q` are `Generators.commitIvkQ`, which the shape fixes.
 -/
 
 @[expose] public section
 
 namespace Orchard.Circuit.InsecurePreNu6_2
 open Halo2 Halo2.Gadgets Halo2.Gadgets.Pasta Halo2.Gadgets.Ecc Halo2.Gadgets.Sinsemilla
-open Halo2.Gadgets.Sinsemilla.HashToPoint
+open Halo2.Gadgets.Sinsemilla.HashToPoint Orchard.Proofs
 
 namespace Ivk.CommitHash
 
@@ -37,19 +39,16 @@ namespace Ivk.CommitHash
 def region (xa xp l1 l2 z q : ℕ → Fp) : Region Fp :=
   Region.ofColumns
     [Column.rows xa, Column.rows xp, Column.rows z, Column.rows l1, Column.rows l2]
-    [Column.zero, Column.zero, Column.zero,
-     Column.cells [12214744946019415453501880094709511126888074367290315326445800415816181472958],
+    [Column.zero, Column.zero, Column.zero, Column.cells [(Generators.commitIvkQ.2 : Fp)],
      Column.zero, Column.zero, Column.zero, Column.zero, Column.zero, Column.zero, Column.zero,
      Column.zero, Column.rows q]
 
 /-- Columns that satisfy the gates of `hash_to_point`, for a message of pieces of
-25, 1, 24, and 1 words and the `Q` whose coordinates the shape fixes, make a region
-of the shape `hash_to_point #2`. -/
+25, 1, 24, and 1 words and the coordinates `Generators.commitIvkQ` of `Q`, which the
+shape fixes, make a region of the shape `hash_to_point #2`. -/
 theorem region_shape {xa xp l1 l2 z q : ℕ → Fp}
     (g : HashToPoint.Gates generatorTable [25, 1, 24, 1]
-      2593820817260930114322133467408868473290945477826616247349533151445648376562
-      12214744946019415453501880094709511126888074367290315326445800415816181472958
-      xa xp l1 l2 z q) :
+      (Generators.commitIvkQ.1 : Fp) (Generators.commitIvkQ.2 : Fp) xa xp l1 l2 z q) :
     Shape.«hash_to_point #2» (region xa xp l1 l2 z q) := by
   obtain ⟨hx, hinit, hg, -⟩ :=
     g.region (k := SinsemillaChip1.chip) (r := region xa xp l1 l2 z q)
