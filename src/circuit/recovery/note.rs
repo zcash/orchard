@@ -195,7 +195,7 @@ pub(super) fn base_bits(
 
 /// The bits of the compressed encoding of a point: its x-coordinate, then the parity
 /// of its y-coordinate.
-fn point_bits(
+pub(super) fn point_bits(
     reduction: &ReductionConfig,
     mut layouter: impl Layouter<Fp>,
     point: &EccPoint,

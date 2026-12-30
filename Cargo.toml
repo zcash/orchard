@@ -43,6 +43,7 @@ rand_core = { version = "0.10", default-features = false }
 
 # Zcash protocol
 blake2b_simd = { version = "1", default-features = false }
+blake2s_simd = { version = "1", default-features = false, optional = true }
 blake3 = { version = "1.8", optional = true }
 bitvec = { version = "1", default-features = false }
 incrementalmerkletree = "0.9.1"
@@ -106,7 +107,7 @@ multicore = ["std", "dep:rayon", "halo2_proofs?/multicore"]
 dev-graph = ["halo2_proofs?/dev-graph", "image", "plotters"]
 verifier-fingerprint = ["circuit", "halo2_proofs/unstable-verifier-fingerprint"]
 circuit-fixtures = ["circuit", "halo2_proofs/unstable-circuit-fixtures"]
-recovery-circuit = ["circuit", "dep:blake3", "halo2_gadgets/unstable-binary-circuits"]
+recovery-circuit = ["circuit", "dep:blake2s_simd", "dep:blake3", "halo2_gadgets/unstable-binary-circuits"]
 test-dependencies = ["proptest", "rand/std", "rand/std_rng"]
 zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroize"]
 # Sinsemilla's position-weighted tables, built on first use, covering Orchard Merkle messages.
@@ -142,7 +143,8 @@ debug = true
 debug = true
 
 [patch.crates-io]
-# The recovery circuit uses gadgets that are not in a published release.
-halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "b1b72b100f0809afc84e29f0d884f0c3e24c0396" }
-halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "b1b72b100f0809afc84e29f0d884f0c3e24c0396" }
-halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "b1b72b100f0809afc84e29f0d884f0c3e24c0396" }
+# The recovery circuits use gadgets that are not in a published release. Until
+# they land in zcash/halo2, they are on the valargroup fork.
+halo2_gadgets = { git = "https://github.com/valargroup/halo2.git", rev = "8b99d516f200bbb41e7d661e02f22610f2f8bf40" }
+halo2_poseidon = { git = "https://github.com/valargroup/halo2.git", rev = "8b99d516f200bbb41e7d661e02f22610f2f8bf40" }
+halo2_proofs = { git = "https://github.com/valargroup/halo2.git", rev = "8b99d516f200bbb41e7d661e02f22610f2f8bf40" }
