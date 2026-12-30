@@ -110,6 +110,10 @@ zeroize = ["dep:zeroize", "pasta_curves/zeroize", "reddsa/zeroize", "zip32/zeroi
 # Sinsemilla's position-weighted tables, built on first use, covering Orchard Merkle messages.
 runtime-precomputation = ["sinsemilla/merkle-table"]
 
+[[example]]
+name = "transcribe_action_circuit"
+required-features = ["circuit"]
+
 [[bench]]
 name = "note_decryption"
 harness = false
@@ -138,3 +142,10 @@ debug = true
 
 [profile.bench]
 debug = true
+
+[patch.crates-io]
+# The circuit declares its protocol-level values, and the `transcribe_action_circuit`
+# example renders it to Lean, with APIs that are not in a published release.
+halo2_gadgets = { git = "https://github.com/zcash/halo2.git", rev = "6c53f290d67fde282b88933fce64e1d7a59e60c6" }
+halo2_poseidon = { git = "https://github.com/zcash/halo2.git", rev = "6c53f290d67fde282b88933fce64e1d7a59e60c6" }
+halo2_proofs = { git = "https://github.com/zcash/halo2.git", rev = "6c53f290d67fde282b88933fce64e1d7a59e60c6" }
