@@ -64,7 +64,7 @@ fn rejects_the_membership_path_of_another_note() {
 
 /// Whether the witness satisfies every gate and every lookup, and breaks a copy
 /// constraint. A binding between two values then rejects it, and nothing else does.
-fn only_copies_fail(prover: &MockProver<Fp>) -> bool {
+pub(super) fn only_copies_fail(prover: &MockProver<Fp>) -> bool {
     prover.verify().is_err_and(|failures| {
         failures
             .iter()

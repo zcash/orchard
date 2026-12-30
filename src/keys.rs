@@ -34,7 +34,7 @@ use crate::{
 
 pub use ::zip32::{DiversifierIndex, Scope};
 
-const KDF_ORCHARD_PERSONALIZATION: &[u8; 16] = b"Zcash_OrchardKDF";
+pub(crate) const KDF_ORCHARD_PERSONALIZATION: &[u8; 16] = b"Zcash_OrchardKDF";
 const ZIP32_PURPOSE: u32 = 32;
 
 /// A spending key, from which all key material is derived.

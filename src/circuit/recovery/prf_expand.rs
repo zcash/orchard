@@ -34,6 +34,8 @@ pub(super) const ASK_DOMAIN: u8 = 0x06;
 pub(super) const NK_DOMAIN: u8 = 0x07;
 /// The domain of `PrfExpand::ORCHARD_RIVK`.
 pub(super) const LEGACY_RIVK_DOMAIN: u8 = 0x08;
+/// The domain of `PrfExpand::ORCHARD_RCM`.
+pub(super) const RCM_DOMAIN: u8 = 0x05;
 /// The domain of `PrfExpand::PSI`.
 pub(super) const PSI_DOMAIN: u8 = 0x09;
 /// The domain of `PrfExpand::ORCHARD_RIVK_INTERNAL`.

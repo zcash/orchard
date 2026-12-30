@@ -34,6 +34,11 @@
 //!   the ZIP 2005 derivations on it and encode the fields of a note;
 //! - `tree` is the rehashed tree, outside the circuit.
 //!
+//! `orchard_recovery` models a second statement, [OrchardRecovery], which moves notes out
+//! of the closed Orchard pool. It has its own witness and public inputs, and shares the
+//! [`Config`], the key derivation, and the balance and anchor gates of this file.
+//! `closed_tree` is the tree that it reads, which hashes with BLAKE2s.
+//!
 //! The fixed bases, the Sinsemilla domains, the note and key types, `AddChip` and
 //! `assign_free_advice` come from the rest of the crate.
 //!
@@ -48,11 +53,14 @@
 //!   in each window but the last, which adds completely.
 //! - `[ivk] g_d` uses the variable-base multiplication of the Action circuit, whose
 //!   incomplete additions the range of the scalar keeps from exceptional cases.
-//! - Every other addition is complete. In particular, [SinsemillaCommit] adds
-//!   `[r] R` to the hash by the group law, as in native Orchard. This covers
-//!   doubling and cancellation without a discrete-log assumption. The
-//!   [JoinSplit cost model] assumes a distinct-x check here too, which would
-//!   exclude these defined commitments.
+//! - A commitment adds `[r] R` to its hash by an incomplete addition of two
+//!   nonidentity points with distinct x-coordinates, as the [JoinSplit statement]
+//!   has it. [SinsemillaCommit] adds by the group law there, so this excludes
+//!   three commitments that it defines: the hash equal to `[r] R`, the hash equal
+//!   to its negative, and `[r] R` the identity. They have no witness. A note's
+//!   `rcm` is a hash, and `rivk` and the message of `CommitIvk` both come from
+//!   `sk`, so nobody can choose a message that meets one.
+//! - Every other addition is complete.
 //!
 //! A note also enters as the preimage of its `rcm`, which the BLAKE2b and reduction
 //! chips constrain. The circuit checks BLAKE2b either in segments of the same binary
@@ -78,7 +86,8 @@
 //! ```
 //!
 //! [IronwoodJoinSplit]: https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/ironwood-joinsplit.html
-//! [JoinSplit cost model]: https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/ironwood-joinsplit.html#elliptic-curve-operations
+//! [OrchardRecovery]: https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/orchard-recovery.html
+//! [JoinSplit statement]: https://zcash.github.io/pqzcash/interim-pq-protocol/shielded/ironwood-joinsplit.html#elliptic-curve-operations
 //! [SinsemillaCommit]: https://zips.z.cash/protocol/protocol.pdf#concretesinsemillacommit
 //! [ZIP 2005]: https://zips.z.cash/zip-2005
 
@@ -124,9 +133,11 @@ use super::gadget::{
     assign_free_advice, AddInstruction,
 };
 
+mod closed_tree;
 mod keys;
 mod membership;
 mod note;
+mod orchard_recovery;
 mod payment;
 mod prf_expand;
 #[cfg(test)]
@@ -228,13 +239,14 @@ impl WordAdditionBudgets {
     }
 }
 
-/// Configuration of the IronwoodJoinSplit circuit.
+/// Configuration of the IronwoodJoinSplit circuit, or of the circuit of a statement that
+/// shares its chips and has `OUTPUTS` outputs.
 #[derive(Clone)]
-struct Config {
+struct Config<const OUTPUTS: usize = NOTES> {
     primary: Column<InstanceColumn>,
     advices: [Column<Advice>; sinsemilla::K],
     input_hashes: [Blake2bConfig; NOTES],
-    output_hashes: [Blake2bConfig; NOTES],
+    output_hashes: [Blake2bConfig; OUTPUTS],
     reduction: ReductionConfig,
     curve: CompleteCurveConfig,
     add_config: AddConfig,
@@ -242,7 +254,7 @@ struct Config {
     root: RootConfig,
 }
 
-impl Config {
+impl<const OUTPUTS: usize> Config<OUTPUTS> {
     fn configure<const BINARY_BLAKE2B: bool>(meta: &mut ConstraintSystem<Fp>) -> Self {
         // Instance columns used for public inputs, in the order of `PRIMARY_COLUMN`,
         // `SIGHASH_COLUMN` and `BALANCE_COLUMN`.
@@ -364,6 +376,16 @@ impl RootConfig {
             leaf,
             path,
         )?;
+        self.require_anchor(layouter, &root, value)
+    }
+
+    /// Bind both limbs of `root` to the public anchor unless `value` is zero.
+    fn require_anchor(
+        &self,
+        mut layouter: impl Layouter<Fp>,
+        root: &[Cell; ROOT_LIMBS],
+        value: &Cell,
+    ) -> Result<(), Error> {
         layouter.assign_region(
             || "bind nonzero input root to anchor",
             |mut region| {
@@ -429,8 +451,8 @@ impl IronwoodJoinSplit {
 
 /// Derive `nk` and the incoming viewing key of each scope from the spending key that
 /// the inputs share.
-fn derive_keys(
-    config: &Config,
+fn derive_keys<const OUTPUTS: usize>(
+    config: &Config<OUTPUTS>,
     mut layouter: impl Layouter<Fp>,
     sk: Value<[u8; KEY_BYTES]>,
     budgets: &mut WordAdditionBudgets,
@@ -491,9 +513,9 @@ fn derive_keys(
 impl InputNote {
     /// Open the note under one of the shared incoming viewing keys, and return its
     /// nullifier and its value. `index` is the index of the input, counted from zero.
-    fn open(
+    fn open<const OUTPUTS: usize>(
         &self,
-        config: &Config,
+        config: &Config<OUTPUTS>,
         mut layouter: impl Layouter<Fp>,
         index: usize,
         nk: &Cell,
